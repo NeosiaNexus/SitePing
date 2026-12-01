@@ -54,6 +54,8 @@ interface FindManyArgs {
   skip?: number;
   take?: number;
   select?: Record<string, boolean>;
+  /** Rows whose values of these fields repeat an earlier row's are dropped, compared exactly, as Prisma does in memory. */
+  distinct?: (keyof FeedbackRecord)[];
 }
 
 /** Compare two rows clause by clause, like SQL `ORDER BY a, b`; 0 on a full tie. */
@@ -95,9 +97,21 @@ function refuseUnstorableText(value: unknown): void {
   }
 }
 
-function matches(row: object, where: Where): boolean {
+/**
+ * How MySQL's `utf8mb4_unicode_ci`, the collation Prisma gives its tables,
+ * compares two names: regardless of case, accents and trailing spaces.
+ */
+export function foldLikeMysql(name: string): string {
+  return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ +$/, "");
+}
+
+/** `fold` compares `projectName` the way a collation would, rather than exactly. */
+function matches(row: object, where: Where, fold?: (name: string) => string): boolean {
   return Object.entries(where).every(([key, cond]) => {
     const value = (row as unknown as Record<string, unknown>)[key];
+    if (fold && key === "projectName" && typeof cond === "string" && typeof value === "string") {
+      return fold(value) === fold(cond);
+    }
     if (typeof cond === "object" && cond !== null) {
       if ("contains" in cond) return String(value).includes(String((cond as { contains: string }).contains));
       if ("in" in cond) return (cond as { in: unknown[] }).in.includes(value);
@@ -186,6 +200,8 @@ export class FakeFeedbackDelegate {
   private seq = 0;
   /** Set by {@link fakePrisma} when the client has the comment model. */
   comments: FakeCommentDelegate | undefined;
+  /** Set by {@link fakePrisma} to compare `projectName` like a collation (MySQL's). */
+  foldProjectName: ((name: string) => string) | undefined;
 
   /** The row as Prisma returns it: the thread only when `include`d, like any relation. */
   private async read(row: FeedbackRecord, include: Include | undefined): Promise<FeedbackRecord> {
@@ -238,7 +254,7 @@ export class FakeFeedbackDelegate {
     return this.read(row, include);
   }
 
-  async findMany({ where, include, orderBy, skip = 0, take, select }: FindManyArgs): Promise<unknown[]> {
+  async findMany({ where, include, orderBy, skip = 0, take, select, distinct }: FindManyArgs): Promise<unknown[]> {
     // Prisma's query engine reads `skip` as a signed 64-bit integer: it
     // rejects negatives, non-integers, `Infinity` (serialised as `null`) and
     // values past 2^63 - 1 — where JavaScript's `slice` would silently accept
@@ -247,12 +263,21 @@ export class FakeFeedbackDelegate {
       throw new Error(`PrismaClientValidationError: Invalid value for argument \`skip\`: ${skip}`);
     }
     refuseUnstorableText(where);
-    let result = this.rows.map((r, index) => ({ r, index })).filter(({ r }) => matches(r, where));
+    let result = this.rows.map((r, index) => ({ r, index })).filter(({ r }) => matches(r, where, this.foldProjectName));
     if (orderBy) {
       const clauses = Array.isArray(orderBy) ? orderBy : [orderBy];
       // Full ties broken by insertion order desc — the most favourable
       // reading of a real database's unspecified tie order.
       result.sort((a, b) => compareRows(a.r, b.r, clauses) || b.index - a.index);
+    }
+    if (distinct) {
+      const seen = new Set<string>();
+      result = result.filter(({ r }) => {
+        const key = JSON.stringify(distinct.map((field) => r[field]));
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
     }
     result = result.slice(skip, take === undefined ? undefined : skip + take);
     return Promise.all(result.map(({ r }) => (select ? pick(r, select) : this.read(r, include))));
@@ -300,28 +325,36 @@ export class FakeFeedbackDelegate {
 
   async deleteMany({ where }: { where: Where }): Promise<{ count: number }> {
     refuseUnstorableText(where);
-    const doomed = this.rows.filter((r) => matches(r, where));
-    this.rows = this.rows.filter((r) => !matches(r, where));
+    const doomed = this.rows.filter((r) => matches(r, where, this.foldProjectName));
+    this.rows = this.rows.filter((r) => !matches(r, where, this.foldProjectName));
     await this.cascade(doomed.map((r) => r.id));
     return { count: doomed.length };
   }
 
   async count({ where }: { where: Where }): Promise<number> {
     refuseUnstorableText(where);
-    return this.rows.filter((r) => matches(r, where)).length;
+    return this.rows.filter((r) => matches(r, where, this.foldProjectName)).length;
   }
 }
 
 /**
  * A `SitepingPrismaClient` backed by fresh fake delegates — without the
  * comment model when `comments: false`, like a client generated from a schema
- * synced before threads.
+ * synced before threads, and comparing project names like MySQL with
+ * `mysqlCollation: true`.
  */
-export function fakePrisma({ comments = true }: { comments?: boolean } = {}): SitepingPrismaClient & {
+export function fakePrisma({
+  comments = true,
+  mysqlCollation = false,
+}: {
+  comments?: boolean;
+  mysqlCollation?: boolean;
+} = {}): SitepingPrismaClient & {
   sitepingFeedback: FakeFeedbackDelegate;
   sitepingComment?: FakeCommentDelegate;
 } {
   const sitepingFeedback = new FakeFeedbackDelegate();
+  if (mysqlCollation) sitepingFeedback.foldProjectName = foldLikeMysql;
   if (!comments) return { sitepingFeedback };
   const sitepingComment = new FakeCommentDelegate((id) => sitepingFeedback.exists(id));
   sitepingFeedback.comments = sitepingComment;

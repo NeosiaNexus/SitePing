@@ -226,4 +226,33 @@ describe(`PrismaStore on ${provider}, Prisma ${prismaMajor}`, () => {
       expect(await prisma.sitepingFeedback.count({ where: {} })).toBe(0);
     },
   );
+
+  // MySQL's utf8mb4_unicode_ci, the collation Prisma gives its tables, finds
+  // these three names with a filter on any of them.
+  it("deleteAllFeedbacks deletes the exact project only, never a lookalike", async () => {
+    await prisma.sitepingFeedback.deleteMany({ where: {} });
+    const store = new PrismaStore(prisma, { caseInsensitiveSearch });
+    for (const [index, projectName] of ["acme", "ACME ", "Acmé"].entries()) {
+      await store.createFeedback({
+        projectName,
+        type: "bug",
+        message: "m",
+        status: "open",
+        url: "https://example.com/",
+        viewport: "1x1",
+        userAgent: "ua",
+        authorName: "a",
+        authorEmail: "a@example.com",
+        clientId: `lookalike-${index}`,
+        annotations: [],
+      });
+    }
+
+    await store.deleteAllFeedbacks("acme");
+
+    const rows = (await prisma.sitepingFeedback.findMany({ where: {}, select: { projectName: true } })) as {
+      projectName: string;
+    }[];
+    expect(rows.map((row) => row.projectName).sort()).toEqual(["ACME ", "Acmé"]);
+  });
 });
