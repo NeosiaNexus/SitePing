@@ -17,7 +17,7 @@ Node.js lines past their end of life, and peer dependency versions outside a pac
 
 **Do not open a public issue for security vulnerabilities.**
 
-Instead, report it privately through GitHub: [open a private vulnerability report](https://github.com/NeosiaNexus/SitePing/security/advisories/new). Only the maintainers can see it, and the fix and advisory are coordinated with you there. This is the only reporting channel.
+Instead, report it privately through GitHub: [open a private vulnerability report](https://github.com/siteping/siteping/security/advisories/new). Only the maintainers can see it, and the fix and advisory are coordinated with you there. This is the only reporting channel.
 
 ### What to include
 

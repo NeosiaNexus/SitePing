@@ -127,7 +127,7 @@ export function MobileNav() {
                   Try the live demo
                 </Link>
                 <a
-                  href="https://github.com/NeosiaNexus/SitePing"
+                  href="https://github.com/siteping/siteping"
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={close}

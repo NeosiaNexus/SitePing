@@ -72,10 +72,10 @@ writeFileSync(
       homepage: "https://siteping.dev",
       repository: {
         type: "git",
-        url: "git+https://github.com/NeosiaNexus/SitePing.git",
+        url: "git+https://github.com/siteping/siteping.git",
         directory: pkgDir,
       },
-      bugs: { url: "https://github.com/NeosiaNexus/SitePing/issues" },
+      bugs: { url: "https://github.com/siteping/siteping/issues" },
       publishConfig: { access: "public" },
       engines: { node: ">=22" },
       devDependencies: { "@siteping/core": "workspace:*" },

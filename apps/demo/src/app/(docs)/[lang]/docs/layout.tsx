@@ -10,7 +10,7 @@ export default async function Layout({ params, children }: { params: Promise<{ l
     <DocsLayout
       tree={source.getPageTree(lang)}
       nav={{ title: "SitePing", mode: "top" }}
-      githubUrl="https://github.com/NeosiaNexus/SitePing"
+      githubUrl="https://github.com/siteping/siteping"
     >
       {children}
       <DocsWidget locale={lang} />

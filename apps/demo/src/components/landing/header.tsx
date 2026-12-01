@@ -46,7 +46,7 @@ export function Header() {
 
         <div className="hidden items-center gap-2 md:flex">
           <a
-            href="https://github.com/NeosiaNexus/SitePing"
+            href="https://github.com/siteping/siteping"
             target="_blank"
             rel="noopener noreferrer"
             aria-label="SitePing on GitHub"

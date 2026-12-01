@@ -21,9 +21,9 @@ const columns = [
   {
     title: "Project",
     links: [
-      { label: "GitHub", href: "https://github.com/NeosiaNexus/SitePing" },
-      { label: "Issues", href: "https://github.com/NeosiaNexus/SitePing/issues" },
-      { label: "MIT License", href: "https://github.com/NeosiaNexus/SitePing/blob/main/LICENSE" },
+      { label: "GitHub", href: "https://github.com/siteping/siteping" },
+      { label: "Issues", href: "https://github.com/siteping/siteping/issues" },
+      { label: "MIT License", href: "https://github.com/siteping/siteping/blob/main/LICENSE" },
     ],
   },
 ] as const;
@@ -48,7 +48,7 @@ export function Footer() {
               The open-source feedback widget for people who build sites for clients.
             </p>
             <a
-              href="https://github.com/NeosiaNexus/SitePing"
+              href="https://github.com/siteping/siteping"
               target="_blank"
               rel="noopener noreferrer"
               className="press focus-ring surface mt-6 inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm text-paper"
