@@ -170,14 +170,19 @@ export interface SitepingPrismaClient {
 // PrismaStore — SitepingStore implementation backed by Prisma
 // ---------------------------------------------------------------------------
 
-const INCLUDE_ANNOTATIONS = { annotations: true } as const;
 /**
- * Read shape once the client has the `SitepingComment` model: the thread
- * oldest first, `id` breaking `createdAt` ties (SQL leaves them unordered).
+ * Oldest first, `id` breaking `createdAt` ties: SQL returns a relation's rows
+ * in no particular order. For annotations that is submission order, which the
+ * other stores keep and readers rely on (`annotations[0]` is the primary
+ * anchor): the nested create inserts them in array order, and the
+ * time-ordered cuids it draws sort the same way.
  */
+const OLDEST_FIRST = [{ createdAt: "asc" }, { id: "asc" }] as const;
+const INCLUDE_ANNOTATIONS = { annotations: { orderBy: OLDEST_FIRST } } as const;
+/** Read shape once the client has the `SitepingComment` model: the thread too, oldest first. */
 const INCLUDE_ANNOTATIONS_AND_COMMENTS = {
-  annotations: true,
-  comments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+  annotations: { orderBy: OLDEST_FIRST },
+  comments: { orderBy: OLDEST_FIRST },
 } as const;
 
 /**
