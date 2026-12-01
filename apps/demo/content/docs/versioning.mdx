@@ -13,7 +13,7 @@ These packages go 1.0 together: `@siteping/widget`, `@siteping/dashboard`, `@sit
 |---|---|
 | **Patch** (1.0.x) | Bug fixes, including behavior that contradicted these docs. Built-in translation wording. Security fixes, even when the old behavior was the vulnerability. Internal refactors, bundle size, dependencies. |
 | **Minor** (1.x.0) | Additions: exports, options, optional interface members, events, translation keys, built-in locales, request and response fields, tables and columns. Deprecations. A raised TypeScript or browser floor, within the windows below. |
-| **Major** (x.0.0) | Removing, renaming or narrowing anything covered; a new required member on an interface you implement; dropping a Node.js line or a peer dependency major. |
+| **Major** (x.0.0) | Removing, renaming or narrowing anything covered; a new required member on an interface you implement; a new value in a [closed set](#closed-value-sets); dropping a Node.js line or a peer dependency major. |
 
 Every breaking change is marked `!` in its commit, listed under "BREAKING CHANGES" in the changelog, and described in the upgrade guide of its major.
 
@@ -41,6 +41,24 @@ Interfaces you implement — `SitepingStore`, `InboxSource`, `ScreenshotStorage`
 
 The [conformance suite](/docs/adapters/writing-an-adapter#prove-it-the-conformance-suite) follows the same rule. A minor adds a case only for behavior the contract already required — a store that fails it was already non-conforming, and the fix is on its side — or for a new optional member, skipped when a store doesn't implement it.
 
+### Closed value sets
+
+These fields take their value from a fixed list:
+
+| Field | Values |
+|---|---|
+| `type` of a feedback | `question`, `change`, `bug`, `other` |
+| `status` of a feedback | `open`, `in_progress`, `resolved`, `wont_fix` |
+| `authorRole` of a comment | `client`, `team` |
+| `level` of a console entry in `diagnostics` | `log`, `info`, `warn`, `error` |
+| The reason `onSkip` receives | `production`, `mobile`, `ssr` |
+
+The first four travel in requests, responses and webhook bodies as well as in the types; `@siteping/dashboard` exports the first two lists as `FEEDBACK_TYPES` and `FEEDBACK_STATUSES`. Each list is closed for the whole of 1.x: adding a value is a major, like removing one, because code that handles every value, through a `switch` or a lookup table, would meet one it does not handle.
+
+Read them defensively all the same: a third-party store, or a server you do not run, can hand you a value outside the list. Show it as is, or fall back to a default, rather than fail.
+
+Values you only pass in, such as `position`, `theme` or `defaultPanelScope`, are options instead: a minor may accept a new one.
+
 ### Events and callbacks
 
 The events of `instance.on` — `feedback:sent`, `feedback:deleted`, `comment:added`, `feedback:error`, `panel:open`, `panel:close`, `annotation:start`, `annotation:end` — and the config callbacks (`onSkip`, `onOpen`, `onClose`, `onFeedbackSent`, `onCommentAdded`, `onError`, `onAnnotationStart`, `onAnnotationEnd`) keep their names and their payload types. A minor may add events, and fields to a payload.
@@ -57,13 +75,25 @@ The keys of each package's `Translations` type are covered: renaming or removing
 
 The protocol between the widget, the dashboard and the server is covered as the [HTTP reference](/docs/server#http-reference) describes it: one endpoint; its methods; how `POST` and `DELETE` route by body key (`feedbackId`, `commentId`, `deleteAll`); query parameters; request fields; status codes; and the JSON keys of responses and errors (`{ error }`, `{ errors: [{ field, message }] }`). Response types derive from the record types, so the wire and the TypeScript types move together. The same protocol ships as data: `@siteping/server/openapi.json`, an OpenAPI 3.1 document generated from the server's own schemas — see [Wire protocol](/docs/server#wire-protocol).
 
-A minor may add optional request fields, query parameters and response fields; a client ignores fields it doesn't know. Any 1.x widget or dashboard works with any 1.x server: a feature that needs server support is detected from the list response — its `protocol` version and its `capabilities` — and stays hidden on a server that lacks it.
+A minor may add optional request fields, query parameters and response fields; a client ignores fields it doesn't know. The values of `type`, `status`, `authorRole` and a console entry's `level` are [closed sets](#closed-value-sets), which a minor never extends. Any 1.x widget or dashboard works with any 1.x server: a feature that needs server support is detected from the list response — its `protocol` version and its `capabilities` — and stays hidden on a server that lacks it.
+
+**The OpenAPI document** covers the protocol it describes, plus two kinds of names that client generators turn into code: the `operationId`s (`listFeedbacks`, `createFeedbackOrComment`, `updateFeedbackStatus`, `deleteFeedbackOrComment`, `preflight`), which become function names, and the component names (`Feedback`, `FeedbackList`, `Comment`…), which become type names. A minor may add some, never rename or remove one. Its summaries, descriptions and examples are prose, and not covered. Its one path, `/api/siteping`, is where `npx @siteping/cli init` writes the route and where these docs mount the handler; the handler itself answers on whatever path you mount it at, and the document declares no `servers`. A generated client calls its base URL followed by `/api/siteping`: give it your API's origin as the base URL and, if you mounted the handler elsewhere, replace `/api/siteping` with your path in your copy of the document before generating.
 
 **Webhooks** follow the same rules: the [event](/docs/server#events) names, the `X-Siteping-Event` header every delivery carries, the `generic` bodies (`GenericWebhookEventMap`) and the headers you configure are covered. A minor may add events; new ones stay opt-in, so a receiver never gets a body it didn't ask for. Slack and Discord messages are presentation — their wording and layout may change in any release.
 
 ## The database schema
 
-The models the CLI writes (`SITEPING_MODELS`, rendered by `npx @siteping/cli sync` — see the [Prisma schema](/docs/adapters/prisma#database-schema)) change only additively within 1.x. A minor may add a table, add a column that is nullable or has a default, or widen a column; `sync` merges the change and your migration tool applies it, and the changelog carries a migration note. Removing, renaming or narrowing a table or column waits for a major.
+The models the CLI writes (`SITEPING_MODELS`, rendered by `npx @siteping/cli sync` — see the [Prisma schema](/docs/adapters/prisma#database-schema)) change only additively within 1.x, in ways a database that already holds rows can follow:
+
+- A minor may add a table, or a column that is nullable or has a literal default. A column with a default is never one MySQL stores as `TEXT` or `JSON`, which it refuses a default to (ERROR 1101). An `@updatedAt` column is nullable or comes with `@default(now())`, since `ADD COLUMN … NOT NULL` fails on a table that is not empty.
+- A minor may widen a column.
+- Removing or renaming a table or a column, narrowing it or changing its type waits for a major.
+
+**Your database follows at your pace.** An upgrade within 1.x never requires `sync`. Until you run it, regenerate the Prisma client and apply the migration, the store behaves as before, and only what needs the new table or column stays off. The Prisma store reads from your generated client which models it has: without the `SitepingComment` model, threads stay empty and the server answers comment writes with `501`. Likewise, a minor that adds a column keeps the store working on a schema without it. The changelog carries a migration note for each schema change. Take the three steps together: a client generated from the synced schema expects the new columns in the database.
+
+**Indexes are not covered.** A minor may add or change one, and `sync` writes it. `sync` never removes an index, whether an earlier version declared it or you added it yourself: dropping one stays your call.
+
+On MySQL, the collation of your tables sets a limit of its own: see the [Prisma adapter](/docs/adapters/prisma).
 
 ## DOM and CSS contracts
 
@@ -97,6 +127,8 @@ A covered API is deprecated in a minor: `@deprecated` in its TSDoc names the rep
 - The widget's internal markup and styles, animation timing, and the visual design of both UIs.
 - Error messages, console messages and the wording of Slack and Discord notifications.
 - Code `init` generated, once written to your project.
+- Database indexes: see [The database schema](#the-database-schema).
+- The summaries, descriptions and examples of `@siteping/server/openapi.json`.
 - Anything marked `@experimental`.
 
 ## Packages still on 0.x
