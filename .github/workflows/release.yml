@@ -33,12 +33,11 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The action authenticates with RELEASE_PAT; these grants document what a
-    # fallback to GITHUB_TOKEN would need (release PRs, tags, labels).
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
+    # release-please and the step after it act as the siteping-release GitHub
+    # App, an organization bot rather than a person's token: its pull
+    # requests trigger CI (GITHUB_TOKEN's would not), and its token lives for
+    # this job only. GITHUB_TOKEN itself is not used here.
+    permissions: {}
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
       widget-release_created: ${{ steps.release.outputs['packages/widget--release_created'] }}
@@ -53,10 +52,22 @@ jobs:
       dashboard-release_created: ${{ steps.release.outputs['packages/dashboard--release_created'] }}
       cli-release_created: ${{ steps.release.outputs['packages/cli--release_created'] }}
     steps:
+      # Release PRs and their branches, tags, GitHub releases, labels: the
+      # token gets these three scopes and nothing else the App may hold.
+      - name: Get a siteping-release token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
-          token: ${{ secrets.RELEASE_PAT }}
+          token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
@@ -83,7 +94,7 @@ jobs:
       - name: Keep the release PR from closing issues or hiding releases
         if: ${{ steps.release.outputs.prs_created == 'true' }}
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ fromJSON(steps.release.outputs.pr || '{}').number }}
         run: |
           untag='s/<(?=[A-Za-z\/!?])(?!\/?(?:details|summary)>)/<\x{200B}/g'
@@ -152,6 +163,13 @@ jobs:
             packages/cli/dist/
           retention-days: 1
 
+  # Every publish goes through npm trusted publishing: no npm token exists.
+  # npm trusts this workflow file of siteping/siteping in the npm-publish
+  # environment (main only), exchanges the job's OIDC token (`id-token:
+  # write`) for a short-lived publish token, and attaches provenance. That
+  # needs npm >= 11.5.1, which Node 24 bundles and Node 22 does not; check
+  # the configuration with `npm trust list @siteping/<package>`.
+  #
   # Every publish passes the dist-tag of its version (scripts/npm-dist-tag.mjs):
   # `next` for a prerelease such as 1.0.0-rc.1, `latest` otherwise, so a
   # release candidate never becomes what `npm install` resolves to.
@@ -163,6 +181,7 @@ jobs:
       (needs.release-please.outputs.widget-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -186,14 +205,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/widget
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/widget
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # After the server: the @siteping/server version it pins must reach npm
   # first, and a failed server publish (`!failure()`) keeps adapter-prisma
@@ -206,6 +223,7 @@ jobs:
       (needs.release-please.outputs.adapter-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -229,7 +247,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       # adapter-prisma depends on @siteping/server through `workspace:^`,
@@ -241,8 +259,6 @@ jobs:
       - name: Publish @siteping/adapter-prisma
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/adapter-prisma
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-cli:
     needs: [release-please, build]
@@ -251,6 +267,7 @@ jobs:
       (needs.release-please.outputs.cli-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -274,14 +291,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/cli
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/cli
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-adapter-memory:
     needs: [release-please, build]
@@ -290,6 +305,7 @@ jobs:
       (needs.release-please.outputs.adapter-memory-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -313,14 +329,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/adapter-memory
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/adapter-memory
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-dashboard:
     needs: [release-please, build]
@@ -329,6 +343,7 @@ jobs:
       (needs.release-please.outputs.dashboard-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -352,14 +367,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/dashboard
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/dashboard
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-adapter-localstorage:
     needs: [release-please, build]
@@ -368,6 +381,7 @@ jobs:
       (needs.release-please.outputs.adapter-localstorage-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -391,14 +405,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/adapter-localstorage
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/adapter-localstorage
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-adapter-kit:
     needs: [release-please, build]
@@ -407,6 +419,7 @@ jobs:
       (needs.release-please.outputs.adapter-kit-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -430,14 +443,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/adapter-kit
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/adapter-kit
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-adapter-drizzle:
     needs: [release-please, build]
@@ -446,6 +457,7 @@ jobs:
       (needs.release-please.outputs.adapter-drizzle-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -469,14 +481,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/adapter-drizzle
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/adapter-drizzle
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-server:
     needs: [release-please, build]
@@ -485,6 +495,7 @@ jobs:
       (needs.release-please.outputs.server-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -508,7 +519,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       # Idempotent, unlike the other publish jobs: adapter-prisma waits for
@@ -523,8 +534,6 @@ jobs:
             npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
           fi
         working-directory: packages/server
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-screenshot-storage:
     needs: [release-please, build]
@@ -533,6 +542,7 @@ jobs:
       (needs.release-please.outputs.screenshot-storage-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -556,14 +566,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/screenshot-storage
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/screenshot-storage
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # Depends on no other @siteping package (it mirrors the server's hook types
   # instead, see scripts/check-consistency.mjs rule 7), so nothing to pin and
@@ -575,6 +583,7 @@ jobs:
       (needs.release-please.outputs.integration-issues-release_created == 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       contents: read
@@ -598,14 +607,12 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Publish @siteping/integration-issues
         run: npm publish --access public --provenance --tag "$(node ../../scripts/npm-dist-tag.mjs)"
         working-directory: packages/integration-issues
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # Post-release guard (#184): every version in the release-please manifest
   # must exist on npm once the publish fan-out settles. Catches a publish job
@@ -643,7 +650,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Verify npm versions match the release-please manifest
         run: node scripts/verify-npm-publish.mjs

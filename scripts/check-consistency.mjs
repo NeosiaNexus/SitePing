@@ -25,8 +25,8 @@
 //      its publish job does not wait for the dependency's;
 //   9. a workspace's `engines.node` differs from core's, or something that
 //      follows that floor did not move with it (adapter scaffold, oldest CI
-//      node-compat lane, publish jobs' Node, demo runtime image, docs and
-//      README "Node N+" claims);
+//      node-compat lane, demo runtime image, docs and README "Node N+"
+//      claims);
 //  10. a published package's peer range admits versions without an upper
 //      bound (`>=18`, `*`) — majors CI never ran.
 //  11. a widget `keydown` listener that handles Tab is added with a plain
@@ -39,6 +39,10 @@
 //      all-contributors owner and name differ from the root `repository`:
 //      npm refuses a provenance publish whose `repository.url` is not the
 //      repository that built it (E422).
+//  14. a publish job leaves npm trusted publishing: it runs outside the
+//      npm-publish environment, without `id-token: write`, or on a Node
+//      older than 24 (bundled npm < 11.5.1), or release.yml reads an npm
+//      token again.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -323,8 +327,9 @@ for (const pkgPath of Object.keys(manifest)) {
 
 // The packages' `engines.node` is the oldest Node SitePing supports. Raising
 // it (Node 20 → 22, #421) touches places package.json can't see: the scaffold
-// new adapters copy, the oldest lane CI tests, the Node the publish jobs run,
-// the demo's runtime image, and every "Node N+" a reader trusts.
+// new adapters copy, the oldest lane CI tests, the demo's runtime image, and
+// every "Node N+" a reader trusts. The publish jobs run no package code and
+// follow trusted publishing instead (rule 14).
 const nodeFloor = JSON.parse(read("packages/core/package.json")).engines?.node;
 const floorMajor = /^>=(\d+)$/.exec(nodeFloor ?? "")?.[1];
 if (!floorMajor) {
@@ -343,9 +348,6 @@ if (!floorMajor) {
   const oldestLane = /^ +node-version: \[(\d+)/m.exec(read(".github/workflows/ci.yml"))?.[1];
   if (oldestLane !== floorMajor) {
     errors.push(`ci.yml's node-compat matrix starts at Node ${oldestLane} but the floor is Node ${floorMajor}`);
-  }
-  for (const m of releaseYml.matchAll(/node-version: (\S+)/g)) {
-    if (m[1] !== floorMajor) errors.push(`release.yml publishes on Node ${m[1]} but the floor is Node ${floorMajor}`);
   }
   const runnerImage = /^FROM node:(\d+)-/m.exec(read("apps/demo/Dockerfile"))?.[1];
   if (runnerImage !== floorMajor) {
@@ -520,6 +522,33 @@ if (!repoSlug) {
       `.all-contributorsrc names ${contributors.projectOwner}/${contributors.projectName} but the repository is ${repoSlug}`,
     );
   }
+}
+
+// --- 14. npm trusted publishing ---------------------------------------------
+
+// npm trusts release.yml of this repository in the npm-publish environment
+// (`npm trust github`, see the comment above the publish jobs), and no npm
+// token exists. A publish job outside that environment or without an OIDC
+// token cannot publish, and npm only exchanges that token from 11.5.1, which
+// Node 24 bundles and Node 22 does not.
+const PUBLISH_NODE = 24;
+for (const pkgPath of Object.keys(manifest)) {
+  const job = publishJobOf(pkgPath);
+  if (!job) continue; // rule 3 reports it
+  if (!/^ {4}environment: npm-publish$/m.test(job.body)) {
+    errors.push(`release.yml ${job.name} does not run in the npm-publish environment`);
+  }
+  if (!/^ {6}id-token: write$/m.test(job.body)) {
+    errors.push(`release.yml ${job.name} lacks \`id-token: write\` for trusted publishing`);
+  }
+}
+for (const m of releaseYml.matchAll(/node-version: (\S+)/g)) {
+  if (!(Number(m[1]) >= PUBLISH_NODE)) {
+    errors.push(`release.yml runs Node ${m[1]}: trusted publishing needs Node ${PUBLISH_NODE}+ (npm >= 11.5.1)`);
+  }
+}
+if (/NPM_TOKEN|NODE_AUTH_TOKEN/.test(releaseYml)) {
+  errors.push("release.yml reads an npm token: packages publish through trusted publishing only");
 }
 
 // ---------------------------------------------------------------------------
