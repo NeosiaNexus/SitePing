@@ -3,7 +3,7 @@
   "info": {
     "title": "SitePing HTTP API",
     "version": "1",
-    "description": "The protocol `createSitepingHandler` (`@siteping/server`) serves: one endpoint, mounted at any path (`/api/siteping` here, what `npx @siteping/cli init` generates), five methods, JSON bodies. `info.version` is the protocol version a list response sends as `protocol`. Error strings are informational: branch on the status code. See https://siteping.dev/docs/server#wire-protocol.",
+    "description": "The protocol `createSitepingHandler` (`@siteping/server`) serves: one endpoint, mounted at any path (`/api/siteping` here, what `npx @siteping/cli init` generates), five methods, JSON bodies. `info.version` is the protocol version every response names in its `X-Siteping-Protocol` header, and a list response sends as `protocol`. Error strings are informational: branch on the status code. See https://siteping.dev/docs/server#wire-protocol.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -135,6 +135,9 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
               }
             },
             "content": {
@@ -147,6 +150,11 @@
           },
           "400": {
             "description": "A query parameter failed validation.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -198,6 +206,11 @@
         "responses": {
           "201": {
             "description": "The feedback (fresh or replayed), or the comment.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -224,6 +237,11 @@
           },
           "404": {
             "description": "Comment: the feedback does not exist in this project.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -234,6 +252,11 @@
           },
           "409": {
             "description": "Feedback: its `clientId` is already used by another project. Comment: the thread holds 100 `client` comments, or the comment's `clientId` is already used on another feedback. None is worth a retry.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -259,6 +282,11 @@
           },
           "501": {
             "description": "Comment: the store behind the endpoint keeps no comments.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -286,6 +314,11 @@
         "responses": {
           "200": {
             "description": "The updated feedback.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -305,6 +338,11 @@
           },
           "404": {
             "description": "The feedback does not exist in this project.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -364,6 +402,11 @@
         "responses": {
           "200": {
             "description": "Deleted.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -383,6 +426,11 @@
           },
           "404": {
             "description": "The feedback, or the comment, does not exist in this project.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -405,6 +453,11 @@
           },
           "501": {
             "description": "Comment: the store behind the endpoint keeps no comments.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -415,6 +468,11 @@
           },
           "502": {
             "description": "An `onDeleting` hook threw: nothing was deleted.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -431,7 +489,12 @@
         "security": [],
         "responses": {
           "204": {
-            "description": "CORS headers for an origin listed in `allowedOrigins`; none otherwise, and the browser blocks the request."
+            "description": "CORS headers for an origin listed in `allowedOrigins`; none otherwise, and the browser blocks the request.",
+            "headers": {
+              "X-Siteping-Protocol": {
+                "$ref": "#/components/headers/Protocol"
+              }
+            }
           }
         }
       }
@@ -824,7 +887,8 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 200
           },
           "projectName": {
             "type": "string",
@@ -852,7 +916,8 @@
         "properties": {
           "id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 200
           },
           "projectName": {
             "type": "string",
@@ -1229,8 +1294,7 @@
           "yPct",
           "wPct",
           "hPct"
-        ],
-        "additionalProperties": false
+        ]
       },
       "Diagnostics": {
         "type": "object",
@@ -1436,6 +1500,11 @@
     "responses": {
       "BadRequest": {
         "description": "The body is not JSON, failed validation (the first issues, as `errors`), or holds too many annotations.",
+        "headers": {
+          "X-Siteping-Protocol": {
+            "$ref": "#/components/headers/Protocol"
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -1453,6 +1522,11 @@
       },
       "Unauthorized": {
         "description": "No credentials, or wrong ones, for a method the policy does not open.",
+        "headers": {
+          "X-Siteping-Protocol": {
+            "$ref": "#/components/headers/Protocol"
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -1463,6 +1537,11 @@
       },
       "Forbidden": {
         "description": "The access policy refused the action, or, under `access`, a mutation came from an origin outside `allowedOrigins`.",
+        "headers": {
+          "X-Siteping-Protocol": {
+            "$ref": "#/components/headers/Protocol"
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -1473,6 +1552,11 @@
       },
       "PayloadTooLarge": {
         "description": "The body is over `maxBodyBytes` (4 MiB by default).",
+        "headers": {
+          "X-Siteping-Protocol": {
+            "$ref": "#/components/headers/Protocol"
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -1483,6 +1567,11 @@
       },
       "UnsupportedMediaType": {
         "description": "Under `access`, a mutation without `Content-Type: application/json`.",
+        "headers": {
+          "X-Siteping-Protocol": {
+            "$ref": "#/components/headers/Protocol"
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -1493,6 +1582,11 @@
       },
       "ValueTooLong": {
         "description": "A value is longer than the store's column holds: not worth a retry.",
+        "headers": {
+          "X-Siteping-Protocol": {
+            "$ref": "#/components/headers/Protocol"
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -1506,12 +1600,26 @@
       },
       "InternalServerError": {
         "description": "An unexpected failure, logged; the message `describeError` returns, if any.",
+        "headers": {
+          "X-Siteping-Protocol": {
+            "$ref": "#/components/headers/Protocol"
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
             }
           }
+        }
+      }
+    },
+    "headers": {
+      "Protocol": {
+        "description": "The protocol version the server speaks, `info.version` here, on every response of the handler: errors and the preflight included, and exposed to the origins in `allowedOrigins`. A client reads it before relying on what a later version added; a server that predates it sends none.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
