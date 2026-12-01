@@ -362,8 +362,10 @@ jobs:
   # adapter-prisma's `@prisma/client` peer range is ^5 || ^6 || ^7 (#496),
   # and the unit suite runs Prisma 7 only (SQLite, #472). This job runs the
   # same conformance suite through PrismaStore on the older majors (#512):
-  # on PostgreSQL, and on SQLite from 6.2, the first Prisma with a Json
-  # column there (Prisma 5 rejects the schema on SQLite).
+  # on PostgreSQL, on MySQL, and on SQLite from 6.2, the first Prisma with a
+  # Json column there (Prisma 5 rejects the schema on SQLite). Every lane
+  # starts both servers: an image chosen by an expression would hide it from
+  # Renovate, which keeps the digests current.
   prisma-compat:
     name: prisma-compat (${{ matrix.prisma }}, ${{ matrix.database }})
     runs-on: ubuntu-latest
@@ -375,6 +377,7 @@ jobs:
           - { prisma: "5", database: postgresql }
           - { prisma: "6", database: postgresql }
           - { prisma: "6", database: sqlite }
+          - { prisma: "6", database: mysql }
     services:
       postgres:
         image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
@@ -388,6 +391,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      mysql:
+        image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+        env:
+          MYSQL_ROOT_PASSWORD: siteping
+          MYSQL_DATABASE: siteping
+        ports:
+          - 3306:3306
+        # Over TCP, so the temporary server the image runs while it
+        # initialises (no networking) does not count as ready.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -psiteping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -426,7 +443,7 @@ jobs:
       - name: Conformance suite on Prisma ${{ matrix.prisma }}, ${{ matrix.database }}
         env:
           # Empty on the SQLite lane: the test then creates a SQLite file.
-          SITEPING_CONFORMANCE_DATABASE_URL: ${{ matrix.database == 'postgresql' && 'postgresql://postgres:siteping@localhost:5432/siteping' || '' }}
+          SITEPING_CONFORMANCE_DATABASE_URL: ${{ matrix.database == 'postgresql' && 'postgresql://postgres:siteping@localhost:5432/siteping' || matrix.database == 'mysql' && 'mysql://root:siteping@127.0.0.1:3306/siteping' || '' }}
         run: ./node_modules/.bin/vitest run packages/adapter-prisma/__tests__/prisma-conformance.test.ts
 
   # adapter-kit's conformance suite runs in the adapter author's vitest, an
