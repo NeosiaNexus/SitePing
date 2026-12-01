@@ -514,7 +514,7 @@ const UNSUPPORTED_PROVIDERS: ReadonlyMap<string, string> = new Map([
   ],
   [
     "mongodb",
-    "MongoDB is not supported: the Siteping store is tested on PostgreSQL, MySQL, SQLite and CockroachDB only, and Prisma 7 has no MongoDB connector yet.",
+    "MongoDB is not supported: the Siteping store is tested on PostgreSQL, MySQL and SQLite only, and Prisma 7 has no MongoDB connector yet.",
   ],
 ]);
 

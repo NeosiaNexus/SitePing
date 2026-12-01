@@ -17,8 +17,9 @@
  *   the datasource URL in `prisma.config.ts`, the `prisma-client` generator.
  * - Prisma 5 and 6 (the `prisma-compat` CI job installs them): the
  *   `prisma-client-js` generator and the URL in the schema, on SQLite, or
- *   on PostgreSQL when `SITEPING_CONFORMANCE_DATABASE_URL` is set. SQLite
- *   has no Json column before Prisma 6.2, which the job keeps to PostgreSQL.
+ *   on the PostgreSQL or MySQL database `SITEPING_CONFORMANCE_DATABASE_URL`
+ *   points at, by its scheme. SQLite has no Json column before Prisma 6.2,
+ *   which the job keeps to PostgreSQL.
  */
 
 import { execFileSync } from "node:child_process";
@@ -46,11 +47,17 @@ const prismaMajor = Number(
   ).version.split(".")[0],
 );
 // Empty means unset: the CI matrix passes an empty value for its SQLite lane.
-const postgresUrl = process.env.SITEPING_CONFORMANCE_DATABASE_URL || undefined;
-if (postgresUrl && prismaMajor >= 7) {
+const serverUrl = process.env.SITEPING_CONFORMANCE_DATABASE_URL || undefined;
+if (serverUrl && prismaMajor >= 7) {
   throw new Error("SITEPING_CONFORMANCE_DATABASE_URL is read on Prisma 5 and 6 only: Prisma 7 runs on SQLite here");
 }
-const provider = postgresUrl ? "postgresql" : "sqlite";
+function providerOf(url: string | undefined): "postgresql" | "mysql" | "sqlite" {
+  if (url === undefined) return "sqlite";
+  if (/^postgres(ql)?:/.test(url)) return "postgresql";
+  if (/^mysql:/.test(url)) return "mysql";
+  throw new Error("SITEPING_CONFORMANCE_DATABASE_URL must be a postgresql:// or mysql:// URL");
+}
+const provider = providerOf(serverUrl);
 
 // The generated client imports `@prisma/client`, so it must live inside the
 // package to resolve it; `.generated/` is git- and Biome-ignored.
@@ -58,7 +65,7 @@ const generatedRoot = join(packageDir, "__tests__", ".generated");
 mkdirSync(generatedRoot, { recursive: true });
 const clientDir = mkdtempSync(join(generatedRoot, `${provider}-`));
 const workDir = mkdtempSync(join(tmpdir(), `siteping-${provider}-`));
-const databaseUrl = postgresUrl ?? `file:${join(workDir, "test.db")}`;
+const databaseUrl = serverUrl ?? `file:${join(workDir, "test.db")}`;
 const schemaPath = join(workDir, "schema.prisma");
 
 const generator =
@@ -115,9 +122,12 @@ afterAll(async () => {
   }
 });
 
-// `mode: "insensitive"` exists on PostgreSQL only. On SQLite, `contains` is
-// its `LIKE`, which folds ASCII only, so the suite asserts same-case matching.
+// `mode: "insensitive"` exists on PostgreSQL only. On MySQL, `contains` is
+// a `LIKE` under the column's collation, which Prisma makes case-insensitive
+// (`utf8mb4_unicode_ci`). On SQLite, `LIKE` folds ASCII only, so the suite
+// asserts same-case matching.
 const caseInsensitiveSearch = provider === "postgresql";
+const searchIgnoresCase = provider !== "sqlite";
 
 describe(`PrismaStore on ${provider}, Prisma ${prismaMajor}`, () => {
   testSitepingStore(
@@ -129,6 +139,6 @@ describe(`PrismaStore on ${provider}, Prisma ${prismaMajor}`, () => {
       await prisma.sitepingFeedback.deleteMany({ where: {} });
       return new PrismaStore(prisma, { caseInsensitiveSearch });
     },
-    { caseInsensitiveSearch },
+    { caseInsensitiveSearch: searchIgnoresCase },
   );
 });

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 const faqs: { q: string; a: ReactNode }[] = [
   {
     q: "What databases are supported?",
-    a: "Any database supported by Prisma — PostgreSQL, MySQL, SQLite, MongoDB, CockroachDB, and more — or, with the Drizzle adapter, PostgreSQL and Turso / libSQL.",
+    a: "PostgreSQL, MySQL and SQLite with the Prisma adapter, the three its conformance suite runs on in CI, or PostgreSQL and Turso / libSQL with the Drizzle adapter.",
   },
   {
     q: "Does it work with frameworks other than Next.js?",
