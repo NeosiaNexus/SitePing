@@ -88,6 +88,20 @@ describe("createSitepingHandler — any store", () => {
     expect(second.feedbacks[0]?.id).not.toBe(first.feedbacks[0]?.id);
   });
 
+  it("keeps a submission whose screenshot region has a key it does not know, and stores the region without it", async () => {
+    const store = new MemoryStore();
+    const handler = createSitepingHandler({ store });
+    const region = { xPct: 0.1, yPct: 0.2, wPct: 0.3, hPct: 0.4 };
+
+    // What a later widget may send: the feedback must not be lost against this server.
+    const response = await handler.POST(
+      request("POST", { ...validPayloadNoAnnotations, screenshotRegion: { ...region, rotation: 90 } }),
+    );
+
+    expect(response.status).toBe(201);
+    expect((await store.findByClientId(validPayloadNoAnnotations.clientId))?.screenshotRegion).toEqual(region);
+  });
+
   it("refuses to start without a store", () => {
     expect(() => createSitepingHandler({} as { store: SitepingStore })).toThrow(/requires a `store`/);
   });

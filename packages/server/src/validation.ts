@@ -104,10 +104,10 @@ const diagnosticsSchema = z.object({
 });
 
 // Annotation rect position within the screenshot image, as fractions [0, 1]
-// of the image dimensions (see `ScreenshotRegion` in core). Strict: this is
-// persisted verbatim into a JSON column, so unknown keys are rejected rather
-// than silently stored.
-export const screenshotRegionSchema = z.strictObject({
+// of the image dimensions (see `ScreenshotRegion` in core). An unknown key is
+// dropped, as everywhere else in the payload: the JSON column holds the four
+// fractions only, and a feedback from a later widget that adds one is kept.
+export const screenshotRegionSchema = z.object({
   xPct: z.number().min(0).max(1),
   yPct: z.number().min(0).max(1),
   wPct: z.number().min(0).max(1),
@@ -169,11 +169,17 @@ export const feedbackCreateSchema = z.object({
   diagnostics: diagnosticsSchema.nullable().optional(),
 });
 
+// The id of a record a request names: one the store generated (a cuid, a
+// UUID, at most a MySQL VARCHAR(191) column) and the client read from a
+// response. Bounded alike everywhere, so an oversized one is a 400 before
+// the store is queried.
+const recordIdSchema = z.string().min(1).max(200);
+
 // `feedbackId` names the thread — its presence is what routes a POST here
 // rather than to `feedbackCreateSchema`.
 export const commentCreateSchema = z.object({
   projectName: z.string().min(1).max(PROJECT_NAME_MAX_LENGTH),
-  feedbackId: z.string().min(1).max(200),
+  feedbackId: recordIdSchema,
   // Trimmed, so a whitespace-only reply is a 400 rather than an empty bubble.
   body: z.string().trim().min(1).max(COMMENT_BODY_MAX_LENGTH),
   authorName: z.string().min(1).max(IDENTITY_FIELD_MAX_LENGTH),
@@ -188,18 +194,18 @@ export const commentCreateSchema = z.object({
 
 export const commentDeleteSchema = z.object({
   projectName: z.string().min(1).max(PROJECT_NAME_MAX_LENGTH),
-  feedbackId: z.string().min(1).max(200),
-  commentId: z.string().min(1).max(200),
+  feedbackId: recordIdSchema,
+  commentId: recordIdSchema,
 });
 
 export const feedbackPatchSchema = z.object({
-  id: z.string().min(1),
+  id: recordIdSchema,
   projectName: z.string().min(1).max(PROJECT_NAME_MAX_LENGTH),
   status: z.enum(FEEDBACK_STATUSES),
 });
 
 export const feedbackDeleteSchema = z.union([
-  z.object({ id: z.string().min(1), projectName: z.string().min(1).max(PROJECT_NAME_MAX_LENGTH) }),
+  z.object({ id: recordIdSchema, projectName: z.string().min(1).max(PROJECT_NAME_MAX_LENGTH) }),
   z.object({ projectName: z.string().min(1).max(PROJECT_NAME_MAX_LENGTH), deleteAll: z.literal(true) }),
 ]);
 
