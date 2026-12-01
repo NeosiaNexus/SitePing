@@ -11,7 +11,8 @@
  * dial out.
  *
  * - **Type-specific formatting**: Slack uses `{ text, blocks }`, Discord uses
- *   `{ content, embeds }`, generic posts the record as JSON (minus `clientId`).
+ *   `{ content, embeds }`, generic posts the record's documented fields as
+ *   JSON (never `clientId`).
  * - **Untrusted input**: `message` and `authorName` come from anonymous
  *   visitors. Slack text is escaped, Discord markdown is escaped and its
  *   mention parsing disabled, so a public feedback form can never be turned
@@ -23,7 +24,6 @@
  */
 
 import {
-  type CommentRecord,
   type CommentResponse,
   type FeedbackRecord,
   type FeedbackStatus,
@@ -32,6 +32,7 @@ import {
   type Serialized,
   SitepingConfigError,
 } from "@siteping/core";
+import { type CommentFields, commentFields, type FeedbackFields, feedbackFields } from "./fields.js";
 import type { SitepingCreatedComment, SitepingDeletionTarget } from "./options.js";
 
 /** Supported webhook integrations — drives the JSON body shape. */
@@ -207,19 +208,18 @@ export interface DiscordWebhookPayload {
 
 /**
  * Generic webhook body — the stored record as the receiver parses it: dates
- * are ISO strings, and `clientId` is stripped like on every other output, on
- * the record and on each comment of its thread. It is the browser-local
- * dedup secret, and the POST replay path hands the full record to whoever
- * presents it.
+ * are ISO strings, and only the documented fields go out, on the record, its
+ * annotations and each comment of its thread. `clientId` never does: it is
+ * the browser-local dedup secret, and the POST replay path hands the full
+ * record to whoever presents it. Nor does a column the store returns beyond
+ * the protocol.
  */
 export type GenericWebhookPayload = Prettify<
   Serialized<Omit<FeedbackRecord, "clientId" | "comments">> & { comments?: CommentResponse[] | undefined }
 >;
 
 /** What `buildGenericPayload` returns — {@link GenericWebhookPayload} before `JSON.stringify`. */
-type GenericWebhookBody = Omit<FeedbackRecord, "clientId" | "comments"> & {
-  comments?: Omit<CommentRecord, "clientId">[] | undefined;
-};
+type GenericWebhookBody = FeedbackFields;
 
 /**
  * Generic body of `feedback.deleted` — what was deleted, as the `onDeleting`
@@ -231,7 +231,8 @@ export type GenericWebhookDeletionPayload = SitepingDeletionTarget;
 
 /**
  * Generic body of `comment.created` — the stored comment as the receiver
- * parses it (`createdAt` an ISO string, `clientId` stripped), plus the
+ * parses it (`createdAt` an ISO string, its documented fields only, never
+ * `clientId`), plus the
  * project its feedback belongs to. The author's email is unredacted, like
  * the feedback's in {@link GenericWebhookPayload}.
  */
@@ -611,17 +612,18 @@ function buildDiscordCommentPayload(comment: SitepingCreatedComment): DiscordWeb
   );
 }
 
-/** Generic JSON body — the record minus its `clientId`, and its comments minus theirs. */
+/**
+ * Generic JSON body: the record's documented fields, its annotations' and
+ * its comments' (see `fields.ts`). Never a `clientId`, nor a column the
+ * store returns beyond the protocol.
+ */
 function buildGenericPayload(feedback: FeedbackRecord): GenericWebhookBody {
-  const { clientId: _clientId, comments, ...payload } = feedback;
-  if (!comments) return payload;
-  return { ...payload, comments: comments.map(({ clientId: _commentClientId, ...comment }) => comment) };
+  return feedbackFields(feedback);
 }
 
-/** Generic JSON body of `comment.created` — the comment minus its `clientId`. */
-function buildGenericCommentPayload(comment: SitepingCreatedComment): Omit<SitepingCreatedComment, "clientId"> {
-  const { clientId: _clientId, ...payload } = comment;
-  return payload;
+/** Generic JSON body of `comment.created`: the comment's documented fields, and its project. */
+function buildGenericCommentPayload(comment: SitepingCreatedComment): CommentFields & { projectName: string } {
+  return { ...commentFields(comment), projectName: comment.projectName };
 }
 
 /**
