@@ -138,6 +138,7 @@ A covered API is deprecated in a minor: `@deprecated` in its TSDoc names the rep
 ## How this is enforced
 
 - **API snapshots.** CI compares the built type surface and runtime exports of every 1.0 entry point with snapshots committed to the repository (`bun run api:check`), so a change to the public API is a reviewed diff, never a side effect.
+- **Schema snapshot.** A test compares `SITEPING_MODELS` with a snapshot committed to the repository (`api/database-schema.json`) and, against it, refuses a removed table or column, a changed type, and a new column a database that already holds rows can't add.
 - **Type tests.** `*.test-d.ts` files lock the contracts that must not loosen or narrow — config unions, the store interface, event maps.
 - **The conformance suite** runs against every bundled store.
 - **Changelogs** are generated from the commits, and a breaking commit can't hide: its `!` puts it under "BREAKING CHANGES".
