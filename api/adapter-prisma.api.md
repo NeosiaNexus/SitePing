@@ -171,7 +171,6 @@ export class PrismaStore implements SitepingStore {
     private prisma;
     private removeComment;
     private readonly screenshotStorage;
-    private storedScreenshotUrls;
     updateFeedback(id: string, data: FeedbackUpdateInput): Promise<FeedbackRecord>;
     private uploadScreenshot;
     verifyProjectOwnership(id: string, projectName: string): Promise<boolean>;
