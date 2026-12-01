@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/siteping/siteping/compare/dashboard-v0.3.2...dashboard-v0.3.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **dashboard:** render a status outside the known four without crashing the inbox ([#586](https://github.com/siteping/siteping/issues/586)) ([9c855f3](https://github.com/siteping/siteping/commit/9c855f36d004a142f7e737ba410f5b36b06c7f87))
+
 ## [0.3.2](https://github.com/NeosiaNexus/SitePing/compare/dashboard-v0.3.1...dashboard-v0.3.2) (2026-11-03)
 
 

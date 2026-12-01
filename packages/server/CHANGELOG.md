@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.5](https://github.com/siteping/siteping/compare/server-v0.2.4...server-v0.2.5) (2026-12-01)
+
+
+### Features
+
+* **server:** name the protocol version on every response ([#591](https://github.com/siteping/siteping/issues/591)) ([0bd0440](https://github.com/siteping/siteping/commit/0bd044028c84d4370259230f17f765161a42431d))
+
+
+### Bug Fixes
+
+* **server:** drop unknown screenshot region keys and bound every record id ([#589](https://github.com/siteping/siteping/issues/589)) ([75aeb16](https://github.com/siteping/siteping/commit/75aeb16ea9b9a96834cd82153535f269fd996679))
+* **server:** send only the documented fields of a record ([#587](https://github.com/siteping/siteping/issues/587)) ([1890cdd](https://github.com/siteping/siteping/commit/1890cdd53ffeb6339ea39d34dbb9d546afcb1dc1))
+
 ## [0.2.4](https://github.com/NeosiaNexus/SitePing/compare/server-v0.2.3...server-v0.2.4) (2026-11-14)
 
 
