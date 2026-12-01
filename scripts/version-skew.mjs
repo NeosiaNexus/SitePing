@@ -28,10 +28,9 @@ import ts from "typescript";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 // The oldest @siteping/server that the widget and dashboard of `main` must
-// keep talking to. Before 1.0 there is no compatibility floor, so it is the
-// latest release; set it to "1.0.0" when 1.0 ships (1.x clients talk to any
-// 1.x server).
-const MINIMUM_SERVER = "latest";
+// keep talking to: any 1.x client talks to any 1.x server, so the floor is
+// 1.0.0 for the whole major. Raise it only with the next major.
+const MINIMUM_SERVER = "1.0.0";
 
 // Published versions a change breaks on purpose: a `!` commit, whose package
 // ships the matching release. Each entry names the highest published version
