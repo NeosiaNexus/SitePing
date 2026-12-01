@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { FeedbackRecord } from "@siteping/core";
+import type { FeedbackRecord, FeedbackStatus, FeedbackType } from "@siteping/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { SitepingInbox } from "../../src/components/inbox.js";
@@ -136,6 +136,27 @@ describe("SitepingInbox — list & tabs", () => {
     const loadMore = screen.getByRole("button", { name: /Load more/ });
     fireEvent.click(loadMore);
     await waitFor(() => expect(listRows()).toHaveLength(3));
+  });
+});
+
+describe("SitepingInbox with a status or type outside the closed sets", () => {
+  it("lists and opens a record a third-party source sends with them, instead of unmounting", async () => {
+    const odd = makeRecord({
+      id: "x1",
+      status: "triage" as string as FeedbackStatus,
+      type: "feature" as string as FeedbackType,
+      message: "Sent by a store that knows more values",
+      createdAt: new Date("2026-07-20T10:07:00Z"),
+    });
+    renderInbox({}, [...seed(), odd]);
+    const listbox = await ready();
+    fireEvent.keyDown(listbox, { key: "1" }); // All
+    await waitFor(() => expect(listRows()).toHaveLength(5));
+    expect(listRows()[0]?.getAttribute("data-status")).toBe("triage");
+    fireEvent.keyDown(listbox, { key: "j" });
+    fireEvent.keyDown(listbox, { key: "Enter" });
+    const drawer = await screen.findByRole("dialog", { name: /Feedback details/ });
+    expect(within(drawer).getByText("Sent by a store that knows more values")).toBeTruthy();
   });
 });
 

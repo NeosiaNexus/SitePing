@@ -13,7 +13,7 @@ Ces packages passent en 1.0 ensemble : `@siteping/widget`, `@siteping/dashboard`
 |---|---|
 | **Patch** (1.0.x) | Les corrections de bugs, y compris d'un comportement qui contredisait cette documentation. La formulation des traductions intégrées. Les correctifs de sécurité, même quand l'ancien comportement était la faille. Les refactorisations internes, la taille du bundle, les dépendances. |
 | **Mineure** (1.x.0) | Les ajouts : exports, options, membres optionnels d'interface, événements, clés de traduction, locales intégrées, champs de requête et de réponse, tables et colonnes. Les dépréciations. Le relèvement du minimum TypeScript ou navigateurs, dans les délais indiqués plus bas. |
-| **Majeure** (x.0.0) | Supprimer, renommer ou restreindre quoi que ce soit de couvert ; un nouveau membre obligatoire sur une interface que vous implémentez ; abandonner une version de Node.js ou une version majeure d'une peer dependency. |
+| **Majeure** (x.0.0) | Supprimer, renommer ou restreindre quoi que ce soit de couvert ; un nouveau membre obligatoire sur une interface que vous implémentez ; une nouvelle valeur dans un [ensemble fermé](#les-ensembles-de-valeurs-fermés) ; abandonner une version de Node.js ou une version majeure d'une peer dependency. |
 
 Chaque changement cassant est marqué `!` dans son commit, listé sous « BREAKING CHANGES » dans le changelog, et décrit dans le guide de migration de sa version majeure.
 
@@ -41,13 +41,31 @@ Les interfaces que vous implémentez — `SitepingStore`, `InboxSource`, `Screen
 
 La [suite de conformité](/fr/docs/adapters/writing-an-adapter#la-preuve--la-suite-de-conformité) suit la même règle. Une mineure n'y ajoute un cas que pour un comportement que le contrat exigeait déjà — un store qui y échoue n'était déjà pas conforme, et la correction est de son côté — ou pour un nouveau membre optionnel, ignoré quand un store ne l'implémente pas.
 
+### Les ensembles de valeurs fermés
+
+Ces champs prennent leur valeur dans une liste fixe :
+
+| Champ | Valeurs |
+|---|---|
+| `type` d'un feedback | `question`, `change`, `bug`, `other` |
+| `status` d'un feedback | `open`, `in_progress`, `resolved`, `wont_fix` |
+| `authorRole` d'un commentaire | `client`, `team` |
+| `level` d'une entrée de console dans `diagnostics` | `log`, `info`, `warn`, `error` |
+| La raison que reçoit `onSkip` | `production`, `mobile`, `ssr` |
+
+Les quatre premiers circulent dans les requêtes, les réponses et les corps de webhook autant que dans les types ; `@siteping/dashboard` exporte les deux premières listes sous les noms `FEEDBACK_TYPES` et `FEEDBACK_STATUSES`. Chaque liste est fermée pour toute la 1.x : ajouter une valeur est une majeure, comme en retirer une, car du code qui traite chaque valeur, par un `switch` ou une table de correspondance, en rencontrerait une qu'il ne traite pas.
+
+Lisez-les tout de même avec prudence : un store tiers, ou un serveur que vous n'opérez pas, peut vous renvoyer une valeur hors de la liste. Affichez-la telle quelle, ou rabattez-vous sur une valeur par défaut, plutôt que d'échouer.
+
+Les valeurs que vous ne faites que transmettre, comme `position`, `theme` ou `defaultPanelScope`, sont au contraire des options : une mineure peut en accepter une nouvelle.
+
 ### Les événements et les callbacks
 
 Les événements de `instance.on` — `feedback:sent`, `feedback:deleted`, `comment:added`, `feedback:error`, `panel:open`, `panel:close`, `annotation:start`, `annotation:end` — et les callbacks de la config (`onSkip`, `onOpen`, `onClose`, `onFeedbackSent`, `onCommentAdded`, `onError`, `onAnnotationStart`, `onAnnotationEnd`) gardent leur nom et le type de leur payload. Une mineure peut ajouter des événements, et des champs à un payload.
 
 ### Les erreurs
 
-Testez les codes, jamais les messages. Une erreur transmise à `onError`, à l'événement `feedback:error` ou au dashboard porte un `code` — `NETWORK`, `VALIDATION`, `AUTH`, `SERVER` ou `TIMEOUT` —, un indicateur `retryable` et, quand le serveur a répondu, son `status` HTTP. Dans le widget et le dashboard, la surface couverte est la garde `isSitepingError()`, l'union `SitepingErrorCode` et le type `SitepingClientError` par lequel ces champs se précisent ; les classes d'erreur ne sont pas exportées, donc reconnaissez une erreur par la garde et son `code`, jamais avec `instanceof`. Côté serveur, une configuration que `createSitepingHandler` refuse lève une erreur au `code` `CONFIG_*` stable, reconnue par `isSitepingConfigError` — les codes sont listés dans [Erreurs de configuration](/fr/docs/server#erreurs-de-configuration). Les erreurs de store (`StoreNotFoundError`, `StoreDuplicateError`, `StorePersistenceError`, `StoreLimitError`, `StoreValueTooLongError`), leurs gardes (`isStoreNotFound` et les autres) et leurs valeurs de `code` sont couvertes aussi. Les **messages** d'erreur ne le sont pas : ils sont écrits pour des humains et peuvent être reformulés dans n'importe quelle release.
+Testez les codes, jamais les messages. Une erreur transmise à `onError`, à l'événement `feedback:error` ou au dashboard porte un `code` — `NETWORK`, `VALIDATION`, `AUTH`, `SERVER` ou `TIMEOUT` —, un indicateur `retryable` et, quand le serveur a répondu, son `status` HTTP. Dans le widget et le dashboard, la surface couverte est la garde `isSitepingError()`, l'union `SitepingErrorCode` et le type `SitepingClientError` par lequel ces champs se précisent ; les classes d'erreur ne sont pas exportées, donc reconnaissez une erreur par la garde et son `code`, jamais avec `instanceof`. Côté serveur, une configuration que `createSitepingHandler` refuse lève une erreur au `code` `CONFIG_*` stable, reconnue par `isSitepingConfigError` — les codes sont listés dans [Erreurs de configuration](/fr/docs/server#erreurs-de-configuration). Les erreurs de store (`StoreNotFoundError`, `StoreDuplicateError`, `StorePersistenceError`, `StoreLimitError`, `StoreValueTooLongError`), leurs gardes (`isStoreNotFound` et les autres) et leurs valeurs de `code` sont couvertes aussi. Les cinq codes côté client forment un [ensemble fermé](#les-ensembles-de-valeurs-fermés) : une mineure n'en ajoute jamais. Les codes `CONFIG_*` et ceux des stores, non : une mineure qui ajoute une option ou une capacité de store peut ajouter le code qui en signale le mauvais usage. Testez donc les codes que vous traitez, et traitez tout autre code comme un échec générique. Les **messages** d'erreur ne le sont pas : ils sont écrits pour des humains et peuvent être reformulés dans n'importe quelle release.
 
 ### Les traductions
 
@@ -57,13 +75,25 @@ Les clés du type `Translations` de chaque package sont couvertes : renommer ou 
 
 Le protocole entre le widget, le dashboard et le serveur est couvert tel que la [référence HTTP](/fr/docs/server#référence-http) le décrit : un seul endpoint ; ses méthodes ; le routage de `POST` et `DELETE` par clé du corps (`feedbackId`, `commentId`, `deleteAll`) ; les paramètres de requête ; les champs des requêtes ; les codes de statut ; et les clés JSON des réponses et des erreurs (`{ error }`, `{ errors: [{ field, message }] }`). Les types de réponse dérivent des types d'enregistrement, donc le format sur le réseau et les types TypeScript évoluent ensemble. Le même protocole est publié sous forme de données : `@siteping/server/openapi.json`, un document OpenAPI 3.1 généré à partir des schémas du serveur lui-même — voir [Le protocole](/fr/docs/server#le-protocole).
 
-Une mineure peut ajouter des champs de requête optionnels, des paramètres de requête et des champs de réponse ; un client ignore les champs qu'il ne connaît pas. Tout widget ou dashboard 1.x fonctionne avec tout serveur 1.x : une fonctionnalité qui demande le concours du serveur est détectée dans la réponse de liste — sa version `protocol` et ses `capabilities` — et reste masquée face à un serveur qui ne l'a pas.
+Une mineure peut ajouter des champs de requête optionnels, des paramètres de requête et des champs de réponse ; un client ignore les champs qu'il ne connaît pas. Les valeurs de `type`, `status`, `authorRole` et du `level` d'une entrée de console forment des [ensembles fermés](#les-ensembles-de-valeurs-fermés), qu'une mineure n'étend jamais. Tout widget ou dashboard 1.x fonctionne avec tout serveur 1.x : une fonctionnalité qui demande le concours du serveur est détectée par la version de protocole que le serveur annonce, dans l'en-tête `X-Siteping-Protocol` de chaque réponse ou dans le champ `protocol` de la réponse de liste, et par les `capabilities` de la liste, et reste masquée face à un serveur qui ne l'a pas.
+
+**Le document OpenAPI** couvre le protocole qu'il décrit, plus deux sortes de noms que les générateurs de clients transforment en code : les `operationId` (`listFeedbacks`, `createFeedbackOrComment`, `updateFeedbackStatus`, `deleteFeedbackOrComment`, `preflight`), qui deviennent des noms de fonctions, et les noms de composants (`Feedback`, `FeedbackList`, `Comment`…), qui deviennent des noms de types. Une mineure peut en ajouter, jamais en renommer ni en retirer. Ses résumés, descriptions et exemples sont de la prose, non couverte. Son unique chemin, `/api/siteping`, est celui où `npx @siteping/cli init` écrit la route et où cette documentation monte le handler ; le handler lui-même répond sur le chemin où vous le montez, et le document ne déclare aucun `servers`. Un client généré appelle son URL de base suivie de `/api/siteping` : donnez-lui l'origine de votre API comme URL de base et, si vous avez monté le handler ailleurs, remplacez `/api/siteping` par votre chemin dans votre copie du document avant de générer.
 
 Les **webhooks** suivent les mêmes règles : les noms d'[événements](/fr/docs/server#événements), l'en-tête `X-Siteping-Event` que porte chaque envoi, les corps `generic` (`GenericWebhookEventMap`) et les en-têtes que vous configurez sont couverts. Une mineure peut ajouter des événements ; les nouveaux restent à activer, si bien qu'un récepteur ne reçoit jamais un corps qu'il n'a pas demandé. Les messages Slack et Discord relèvent de la présentation — leur formulation et leur mise en page peuvent changer dans n'importe quelle release.
 
 ## Le schéma de base de données
 
-Les modèles qu'écrit la CLI (`SITEPING_MODELS`, rendus par `npx @siteping/cli sync` — voir le [schéma Prisma](/fr/docs/adapters/prisma#schéma-de-base-de-données)) n'évoluent que par ajout au sein de la 1.x. Une mineure peut ajouter une table, ajouter une colonne nullable ou dotée d'une valeur par défaut, ou élargir une colonne ; `sync` fusionne le changement, votre outil de migration l'applique, et le changelog accompagne le tout d'une note de migration. Supprimer, renommer ou restreindre une table ou une colonne attend une majeure.
+Les modèles qu'écrit la CLI (`SITEPING_MODELS`, rendus par `npx @siteping/cli sync` — voir le [schéma Prisma](/fr/docs/adapters/prisma#schéma-de-base-de-données)) n'évoluent que par ajout au sein de la 1.x, d'une façon que peut suivre une base qui contient déjà des lignes :
+
+- Une mineure peut ajouter une table, ou une colonne nullable ou dotée d'une valeur par défaut littérale. Une colonne dotée d'une valeur par défaut n'est jamais une colonne que MySQL stocke en `TEXT` ou en `JSON`, auxquelles il refuse une valeur par défaut (ERROR 1101). Une colonne `@updatedAt` est nullable ou porte `@default(now())`, car `ADD COLUMN … NOT NULL` échoue sur une table qui n'est pas vide.
+- Une mineure peut élargir une colonne.
+- Supprimer ou renommer une table ou une colonne, la restreindre ou changer son type attend une majeure.
+
+**Votre base suit à votre rythme.** Une mise à jour au sein de la 1.x n'exige jamais `sync`. Tant que vous ne l'avez pas lancé, régénéré le client Prisma et appliqué la migration, le store se comporte comme avant, et seul ce qui demande la nouvelle table ou colonne reste désactivé. Le store Prisma lit dans votre client généré les modèles dont il dispose : sans le modèle `SitepingComment`, les fils restent vides et le serveur répond `501` aux écritures de commentaires. De même, une mineure qui ajoute une colonne laisse le store fonctionner sur un schéma qui ne l'a pas. Le changelog accompagne chaque changement de schéma d'une note de migration. Menez les trois étapes ensemble : un client généré depuis le schéma synchronisé attend les nouvelles colonnes dans la base.
+
+**Les index ne sont pas couverts.** Une mineure peut en ajouter ou en modifier un, et `sync` l'écrit. `sync` ne supprime jamais un index, qu'une version précédente l'ait déclaré ou que vous l'ayez ajouté vous-même : en retirer un reste votre décision.
+
+Sur MySQL, la collation de vos tables impose une limite qui lui est propre : voir l'[adaptateur Prisma](/fr/docs/adapters/prisma).
 
 ## Les contrats DOM et CSS
 
@@ -97,6 +127,8 @@ Une API couverte est dépréciée dans une mineure : `@deprecated` dans sa TSDoc
 - Le balisage et les styles internes du widget, la durée des animations, et le design visuel des deux interfaces.
 - Les messages d'erreur, les messages de la console et la formulation des notifications Slack et Discord.
 - Le code généré par `init`, une fois écrit dans votre projet.
+- Les index de base de données : voir [Le schéma de base de données](#le-schéma-de-base-de-données).
+- Les résumés, descriptions et exemples de `@siteping/server/openapi.json`.
 - Tout ce qui est marqué `@experimental`.
 
 ## Les packages encore en 0.x
@@ -106,6 +138,7 @@ Une API couverte est dépréciée dans une mineure : `@deprecated` dans sa TSDoc
 ## Comment c'est garanti
 
 - **Snapshots d'API.** La CI compare la surface de types et les exports à l'exécution de chaque point d'entrée 1.0, une fois construits, avec des snapshots versionnés dans le dépôt (`bun run api:check`) : un changement de l'API publique est un diff relu, jamais un effet de bord.
+- **Snapshot du schéma.** Un test compare `SITEPING_MODELS` à un snapshot versionné dans le dépôt (`api/database-schema.json`) et, par rapport à lui, refuse une table ou une colonne supprimée, un type changé, et une nouvelle colonne qu'une base qui contient déjà des lignes ne peut pas ajouter.
 - **Tests de types.** Des fichiers `*.test-d.ts` verrouillent les contrats qui ne doivent ni s'assouplir ni se restreindre — unions de config, interface de store, maps d'événements.
 - **La suite de conformité** tourne sur chaque store fourni.
 - **Les changelogs** sont générés depuis les commits, et un commit cassant ne peut pas passer inaperçu : son `!` le range sous « BREAKING CHANGES ».

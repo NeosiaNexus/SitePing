@@ -170,14 +170,19 @@ export interface SitepingPrismaClient {
 // PrismaStore — SitepingStore implementation backed by Prisma
 // ---------------------------------------------------------------------------
 
-const INCLUDE_ANNOTATIONS = { annotations: true } as const;
 /**
- * Read shape once the client has the `SitepingComment` model: the thread
- * oldest first, `id` breaking `createdAt` ties (SQL leaves them unordered).
+ * Oldest first, `id` breaking `createdAt` ties: SQL returns a relation's rows
+ * in no particular order. For annotations that is submission order, which the
+ * other stores keep and readers rely on (`annotations[0]` is the primary
+ * anchor): the nested create inserts them in array order, and the
+ * time-ordered cuids it draws sort the same way.
  */
+const OLDEST_FIRST = [{ createdAt: "asc" }, { id: "asc" }] as const;
+const INCLUDE_ANNOTATIONS = { annotations: { orderBy: OLDEST_FIRST } } as const;
+/** Read shape once the client has the `SitepingComment` model: the thread too, oldest first. */
 const INCLUDE_ANNOTATIONS_AND_COMMENTS = {
-  annotations: true,
-  comments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+  annotations: { orderBy: OLDEST_FIRST },
+  comments: { orderBy: OLDEST_FIRST },
 } as const;
 
 /**
@@ -273,6 +278,28 @@ interface FeedbackWhereInput {
   message?: { contains: string; mode?: "insensitive" };
 }
 
+/** PostgreSQL's `program_limit_exceeded`. */
+const PROGRAM_LIMIT_EXCEEDED = "54000";
+
+/**
+ * The SQLSTATE of a PostgreSQL error Prisma has no code of its own for. A
+ * driver adapter (`@prisma/adapter-pg`, Neon) passes it in
+ * `meta.driverAdapterError.cause`; the Rust query engine of Prisma 5 and 6
+ * raises an unknown request error that names it in its message only.
+ */
+function postgresSqlState(error: unknown): string | undefined {
+  const adapterError =
+    hasOwn(error, "meta") && hasOwn(error.meta, "driverAdapterError") && error.meta.driverAdapterError;
+  if (hasOwn(adapterError, "cause")) {
+    const { cause } = adapterError;
+    return hasOwn(cause, "kind") && cause.kind === "postgres" && hasOwn(cause, "originalCode")
+      ? String(cause.originalCode)
+      : undefined;
+  }
+  if (!(error instanceof Error) || error.name !== "PrismaClientUnknownRequestError") return undefined;
+  return /QueryError\(PostgresError \{ code: "(\w+)"/.exec(error.message)?.[1];
+}
+
 /**
  * Translate Prisma's coded errors into the store contract's classes (the
  * handler layer and the dashboard are ORM-agnostic and only know these).
@@ -285,6 +312,13 @@ function toStoreError(error: unknown): unknown {
   // P2000: longer than its column — on a MySQL schema `sync` has not widened
   // yet, a plain `String` is still Prisma's `VARCHAR(191)`.
   if (hasOwn(error, "code") && error.code === "P2000") return new StoreValueTooLongError(undefined, { cause: error });
+  // A value past one of PostgreSQL's size limits, which Prisma does not code:
+  // the `(projectName, url)` btree index holds 2704 bytes an entry, so a URL
+  // of a thousand non-ASCII characters, which the HTTP caps accept, fails the
+  // insert. The same payload fails every time, so it is no server error.
+  if (postgresSqlState(error) === PROGRAM_LIMIT_EXCEEDED) {
+    return new StoreValueTooLongError(undefined, { cause: error });
+  }
   return error;
 }
 
