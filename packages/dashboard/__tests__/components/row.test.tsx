@@ -41,11 +41,11 @@ describe("Row — invalid createdAt", () => {
 });
 
 // A third-party store or a newer server can send a value outside the closed
-// sets: the row renders it raw, with a neutral glyph, instead of crashing the
+// sets: the row renders it raw, with the plain ring, instead of crashing the
 // inbox (React rejects an undefined element type). "constructor" is a key every
 // object inherits, so a plain property lookup would find a function there.
 describe("Row with a status or type outside the closed sets", () => {
-  it.each(["triage", "constructor"])("renders status %s raw with the neutral glyph", (status) => {
+  it.each(["triage", "constructor"])("renders status %s raw with the plain ring", (status) => {
     const { row } = renderRow({
       status: status as string as FeedbackStatus,
       type: "feature" as string as FeedbackType,
@@ -53,7 +53,7 @@ describe("Row with a status or type outside the closed sets", () => {
     const cell = row.querySelector(".spd-row-status");
     expect(row.dataset.status).toBe(status);
     expect(cell?.getAttribute("aria-label")).toBe(status);
-    expect(cell?.querySelector("svg circle[stroke-dasharray]")).not.toBeNull();
+    expect(cell?.querySelector("svg circle")).not.toBeNull();
     expect(row.querySelector<HTMLElement>(".spd-type-square")?.dataset.type).toBe("feature");
     expect(row.querySelector(".spd-row-type .spd-sr-only")?.textContent).toBe("feature");
   });

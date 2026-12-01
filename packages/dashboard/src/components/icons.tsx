@@ -58,15 +58,6 @@ export function StatusResolvedIcon({ className }: IconProps): ReactElement {
   );
 }
 
-/** ◌ dashed circle outline: a status outside the four known ones, shown without claiming any of them. */
-export function StatusUnknownIcon({ className }: IconProps): ReactElement {
-  return (
-    <svg {...SVG} aria-hidden="true" className={className}>
-      <circle cx="8" cy="8" r="6" strokeDasharray="2 2.7" />
-    </svg>
-  );
-}
-
 /** ⊘ — circle outline with a 45° slash. */
 export function StatusWontFixIcon({ className }: IconProps): ReactElement {
   return (

@@ -127,21 +127,21 @@ describe("Drawer — permissions", () => {
 describe("Drawer with a status or type outside the closed sets", () => {
   const unknown = { status: "triage" as string as FeedbackStatus, type: "feature" as string as FeedbackType };
 
-  it("renders them raw with the neutral glyph in the status menu", () => {
+  it("renders them raw with the plain ring in the status menu", () => {
     const { container } = renderDrawer(unknown);
     const trigger = container.querySelector('.spd-drawer-head button[aria-haspopup="listbox"]');
     expect(trigger?.getAttribute("data-status")).toBe("triage");
     expect(trigger?.textContent).toBe("triage");
-    expect(trigger?.querySelector("svg circle[stroke-dasharray]")).not.toBeNull();
+    expect(trigger?.querySelector("svg circle")).not.toBeNull();
     expect(container.querySelector(".spd-drawer-type")?.textContent).toBe("feature");
   });
 
-  it("renders them raw with the neutral glyph when the status may not change", () => {
+  it("renders them raw with the plain ring when the status may not change", () => {
     const { container } = renderDrawer(unknown, { canChangeStatus: false });
     const status = container.querySelector(".spd-drawer-head .spd-status-menu-trigger");
     expect(status?.tagName).toBe("SPAN");
     expect(status?.textContent).toBe("triage");
-    expect(status?.querySelector("svg circle[stroke-dasharray]")).not.toBeNull();
+    expect(status?.querySelector("svg circle")).not.toBeNull();
   });
 
   it("opens the status menu on the four known statuses, none of them selected", () => {
