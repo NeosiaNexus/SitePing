@@ -26,7 +26,7 @@ import {
   SITEPING_PROTOCOL_VERSION,
 } from "@siteping/core";
 import * as zod from "zod";
-import { MAX_VALIDATION_ISSUES } from "../src/constants.js";
+import { MAX_VALIDATION_ISSUES, PROTOCOL_HEADER } from "../src/constants.js";
 import type { WireFeedbackList } from "../src/operations/list-feedbacks.js";
 import type { WireComment, WireFeedback } from "../src/pipeline.js";
 import {
@@ -262,7 +262,13 @@ function queryParameters(): Array<Record<string, unknown>> {
 
 const ref = (id: string) => ({ $ref: `#/components/schemas/${id}` });
 const json = (schema: unknown) => ({ "application/json": { schema } });
-const response = (description: string, id = "Error") => ({ description, content: json(ref(id)) });
+/** The header every response of the handler carries. */
+const protocolHeader = { [PROTOCOL_HEADER]: { $ref: "#/components/headers/Protocol" } };
+const response = (description: string, id = "Error") => ({
+  description,
+  headers: protocolHeader,
+  content: json(ref(id)),
+});
 const shared = (id: string) => ({ $ref: `#/components/responses/${id}` });
 
 /** Responses every operation behind the access check can answer. */
@@ -290,7 +296,8 @@ export function generateOpenApiDocument(): Record<string, unknown> {
       description:
         "The protocol `createSitepingHandler` (`@siteping/server`) serves: one endpoint, mounted at any path " +
         "(`/api/siteping` here, what `npx @siteping/cli init` generates), five methods, JSON bodies. `info.version` " +
-        "is the protocol version a list response sends as `protocol`. Error strings are informational: branch on " +
+        "is the protocol version every response names in its `X-Siteping-Protocol` header, and a list response " +
+        "sends as `protocol`. Error strings are informational: branch on " +
         "the status code. See https://siteping.dev/docs/server#wire-protocol.",
       license: { name: "MIT", identifier: "MIT" },
     },
@@ -312,6 +319,7 @@ export function generateOpenApiDocument(): Record<string, unknown> {
                   description: "`private, max-age=5` under the `apiKey` policy, `no-store` under `access`.",
                   schema: { type: "string" },
                 },
+                ...protocolHeader,
               },
               content: json(ref("FeedbackList")),
             },
@@ -334,6 +342,7 @@ export function generateOpenApiDocument(): Record<string, unknown> {
           responses: {
             "201": {
               description: "The feedback (fresh or replayed), or the comment.",
+              headers: protocolHeader,
               content: json({ oneOf: [ref("Feedback"), ref("Comment")] }),
             },
             ...withBody,
@@ -394,6 +403,7 @@ export function generateOpenApiDocument(): Record<string, unknown> {
               description:
                 "CORS headers for an origin listed in `allowedOrigins`; none otherwise, and the browser blocks " +
                 "the request.",
+              headers: protocolHeader,
             },
           },
         },
@@ -405,6 +415,7 @@ export function generateOpenApiDocument(): Record<string, unknown> {
         BadRequest: {
           description:
             "The body is not JSON, failed validation (the first issues, as `errors`), or holds too many annotations.",
+          headers: protocolHeader,
           content: json({ oneOf: [ref("Error"), ref("ValidationErrors")] }),
         },
         Unauthorized: response("No credentials, or wrong ones, for a method the policy does not open."),
@@ -421,6 +432,15 @@ export function generateOpenApiDocument(): Record<string, unknown> {
             "it may. Clients retry after `Retry-After`.",
         },
         InternalServerError: response("An unexpected failure, logged; the message `describeError` returns, if any."),
+      },
+      headers: {
+        Protocol: {
+          description:
+            "The protocol version the server speaks, `info.version` here, on every response of the handler: " +
+            "errors and the preflight included, and exposed to the origins in `allowedOrigins`. A client reads " +
+            "it before relying on what a later version added; a server that predates it sends none.",
+          schema: { type: "integer", minimum: 1 },
+        },
       },
       securitySchemes: {
         apiKey: {

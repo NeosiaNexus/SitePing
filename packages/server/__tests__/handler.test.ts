@@ -6,6 +6,7 @@ import {
   type FeedbackRecord,
   IDENTITY_FIELD_MAX_LENGTH,
   PROJECT_NAME_MAX_LENGTH,
+  SITEPING_PROTOCOL_VERSION,
 } from "@siteping/core";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_MAX_BODY_BYTES, MAX_VALIDATION_ISSUES } from "../src/constants.js";
@@ -104,6 +105,76 @@ describe("createSitepingHandler — any store", () => {
 
   it("refuses to start without a store", () => {
     expect(() => createSitepingHandler({} as { store: SitepingStore })).toThrow(/requires a `store`/);
+  });
+});
+
+describe("createSitepingHandler: the protocol version on every response", () => {
+  const PROTOCOL = String(SITEPING_PROTOCOL_VERSION);
+  const ORIGIN = "https://client-site.example";
+  const auth = { Authorization: `Bearer ${API_KEY}` };
+  const { projectName } = validPayloadNoAnnotations;
+
+  it("names it on successes, refusals, failures and preflights", async () => {
+    const store = new MemoryStore();
+    const handler = createSitepingHandler({
+      store,
+      apiKey: API_KEY,
+      allowedOrigins: [ORIGIN],
+      maxBodyBytes: 4096,
+      logger: silentLogger(),
+    });
+    const created = await handler.POST(request("POST", validPayloadNoAnnotations));
+    const { id } = (await created.clone().json()) as FeedbackRecord;
+
+    const responses = {
+      created,
+      listed: await handler.GET(listRequest(auth)),
+      // What a widget without the key gets: the version still reaches it.
+      unauthorized: await handler.GET(listRequest()),
+      updated: await handler.PATCH(request("PATCH", { id, projectName, status: "resolved" }, auth)),
+      invalid: await handler.POST(request("POST", { ...validPayloadNoAnnotations, type: "praise" })),
+      notJson: await handler.POST(new Request(ENDPOINT, { method: "POST", body: "{" })),
+      tooLarge: await handler.POST(request("POST", { ...validPayloadNoAnnotations, message: "x".repeat(5000) })),
+      unknown: await handler.PATCH(request("PATCH", { id: "missing", projectName, status: "open" }, auth)),
+      deleted: await handler.DELETE(request("DELETE", { id, projectName }, auth)),
+      preflight: handler.OPTIONS(new Request(ENDPOINT, { method: "OPTIONS", headers: { Origin: ORIGIN } })),
+      unlistedPreflight: handler.OPTIONS(new Request(ENDPOINT, { method: "OPTIONS" })),
+    };
+    store.getFeedbacks = () => Promise.reject(new Error("connection reset"));
+    const failed = await handler.GET(listRequest(auth));
+
+    const seen = Object.entries({ ...responses, failed }).map(([name, response]) => [
+      name,
+      response.status,
+      response.headers.get("X-Siteping-Protocol"),
+    ]);
+    expect(seen).toEqual([
+      ["created", 201, PROTOCOL],
+      ["listed", 200, PROTOCOL],
+      ["unauthorized", 401, PROTOCOL],
+      ["updated", 200, PROTOCOL],
+      ["invalid", 400, PROTOCOL],
+      ["notJson", 400, PROTOCOL],
+      ["tooLarge", 413, PROTOCOL],
+      ["unknown", 404, PROTOCOL],
+      ["deleted", 200, PROTOCOL],
+      ["preflight", 204, PROTOCOL],
+      ["unlistedPreflight", 204, PROTOCOL],
+      ["failed", 500, PROTOCOL],
+    ]);
+  });
+
+  it("exposes it to an allowlisted origin, which could not read it otherwise", async () => {
+    const handler = createSitepingHandler({ store: new MemoryStore(), apiKey: API_KEY, allowedOrigins: [ORIGIN] });
+
+    const listed = await handler.GET(listRequest({ Origin: ORIGIN }));
+    const elsewhere = await handler.GET(listRequest({ Origin: "https://elsewhere.example" }));
+
+    expect(listed.status).toBe(401);
+    expect(listed.headers.get("Access-Control-Expose-Headers")).toBe("X-Siteping-Protocol");
+    // Sent all the same: a same-origin client, or a server, reads it without CORS.
+    expect(elsewhere.headers.get("Access-Control-Expose-Headers")).toBeNull();
+    expect(elsewhere.headers.get("X-Siteping-Protocol")).toBe(PROTOCOL);
   });
 });
 
