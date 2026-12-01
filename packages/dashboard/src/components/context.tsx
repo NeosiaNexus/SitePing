@@ -1,8 +1,15 @@
 import type { FeedbackStatus } from "@siteping/core";
+import { FEEDBACK_STATUSES } from "@siteping/core";
 import type { ComponentType, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createContext, useContext } from "react";
 import type { TFunction } from "../i18n/index.js";
-import { StatusInProgressIcon, StatusOpenIcon, StatusResolvedIcon, StatusWontFixIcon } from "./icons.js";
+import {
+  StatusInProgressIcon,
+  StatusOpenIcon,
+  StatusResolvedIcon,
+  StatusUnknownIcon,
+  StatusWontFixIcon,
+} from "./icons.js";
 
 /**
  * UI context shared by every inbox sub-component: the translation function,
@@ -37,6 +44,19 @@ export const STATUS_ICONS: Record<FeedbackStatus, ComponentType> = {
   resolved: StatusResolvedIcon,
   wont_fix: StatusWontFixIcon,
 };
+
+/**
+ * The glyph of a record's status. A value outside `FEEDBACK_STATUSES` (a
+ * third-party store, a server that knows more statuses) gets the neutral
+ * glyph, like its label renders raw (`getStatusLabel`): looking it up in
+ * `STATUS_ICONS` would hand React `undefined`, or an inherited `Object`
+ * method for a key such as `constructor`, and unmount the whole inbox.
+ */
+export function statusIcon(status: string): ComponentType {
+  return FEEDBACK_STATUSES.includes(status as FeedbackStatus)
+    ? STATUS_ICONS[status as FeedbackStatus]
+    : StatusUnknownIcon;
+}
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
