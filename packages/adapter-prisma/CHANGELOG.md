@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.2](https://github.com/siteping/siteping/compare/adapter-prisma-v0.7.1...adapter-prisma-v0.7.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **adapter-prisma:** delete only the exact project in deleteAllFeedbacks ([#595](https://github.com/siteping/siteping/issues/595)) ([8404f57](https://github.com/siteping/siteping/commit/8404f57a36ddac07816ad0647171bd02556424ad))
+* **adapter-prisma:** read a feedback's annotations in submission order ([#593](https://github.com/siteping/siteping/issues/593)) ([6985adf](https://github.com/siteping/siteping/commit/6985adf68e2f4d7fb96c6852e226f82fa5beb0cb))
+* **adapter-prisma:** refuse a URL past PostgreSQL's index row limit as too long ([#594](https://github.com/siteping/siteping/issues/594)) ([0375218](https://github.com/siteping/siteping/commit/03752180f2ec5b03d54f2f025a5dace64184c36d))
+
 ## [0.7.1](https://github.com/NeosiaNexus/SitePing/compare/adapter-prisma-v0.7.0...adapter-prisma-v0.7.1) (2026-11-03)
 
 
