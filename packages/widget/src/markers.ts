@@ -129,23 +129,84 @@ function pinLook(status: FeedbackStatus, type: string, colors: ThemeColors): Pin
 interface MarkerPos {
   top: number;
   left: number;
+  /** Screen coordinates and `position: fixed`, for an anchor the page's scroll leaves in place. */
+  fixed: boolean;
+}
+
+/** `will-change` values that make an element the containing block of its fixed descendants. */
+const FIXED_CONTAINER_HINTS = new Set([
+  "transform",
+  "translate",
+  "rotate",
+  "scale",
+  "perspective",
+  "filter",
+  "backdrop-filter",
+  "contain",
+]);
+
+/**
+ * Whether an element is the containing block of its `position: fixed`
+ * descendants, which then move with it rather than stay on the screen: a
+ * transform, a filter, layout or paint containment, or `will-change` promising
+ * one. The spec exempts a filter on the root element.
+ */
+function containsFixed(element: Element, style: CSSStyleDeclaration): boolean {
+  const isSet = (property: string) => !["", "none"].includes(style.getPropertyValue(property));
+  if (["transform", "translate", "rotate", "scale", "perspective"].some(isSet)) return true;
+  // The prefixed name for Safari before 18.
+  if (element !== document.documentElement && ["filter", "backdrop-filter", "-webkit-backdrop-filter"].some(isSet)) {
+    return true;
+  }
+  if (/\b(?:layout|paint|strict|content)\b/.test(style.getPropertyValue("contain"))) return true;
+  if (style.getPropertyValue("content-visibility") === "auto") return true;
+  return style
+    .getPropertyValue("will-change")
+    .split(",")
+    .some((hint) => FIXED_CONTAINER_HINTS.has(hint.trim()));
 }
 
 /**
- * Convert a resolved rect to document-absolute marker position: centred on
- * the rect's top-right corner, but kept inside the viewport's width when the
- * rect itself is, so a pin on an edge-to-edge element never widens the
- * client's page (a horizontal scrollbar on a phone).
+ * Whether the page's scroll leaves an element where it is on the screen: it
+ * sits in a `position: fixed` box (a header, a cookie bar, an open menu)
+ * fixed to the viewport. A fixed box inside a transformed one moves with that
+ * one instead, so the walk goes on up from there. It follows the flat tree,
+ * as layout does: a slotted element's slot, a shadow root's host. One
+ * `position` read per ancestor; the rest only above a fixed box.
+ *
+ * `position: sticky` does not count: it holds still only once stuck, and its
+ * pin catches up on the next pass, as before.
  */
-function markerPosition(rect: DOMRect): MarkerPos {
+function isFixedOnScreen(element: Element): boolean {
+  let fixed = false;
+  for (let node: Element | null = element; node; ) {
+    const style = getComputedStyle(node);
+    if (fixed && containsFixed(node, style)) fixed = false;
+    if (style.position === "fixed") fixed = true;
+    const parent: ParentNode | null = node.parentNode;
+    node = node.assignedSlot ?? (parent instanceof ShadowRoot ? parent.host : node.parentElement);
+  }
+  return fixed;
+}
+
+/**
+ * Convert a resolved rect to a marker position: centred on the rect's
+ * top-right corner, but kept inside the viewport's width when the rect
+ * itself is, so a pin on an edge-to-edge element never widens the client's
+ * page (a horizontal scrollbar on a phone). Document coordinates, or screen
+ * ones for an anchor in a fixed box: a document position travels with the
+ * page until the next pass puts the pin back on its anchor (#574).
+ */
+function markerPosition(rect: DOMRect, fixed: boolean): MarkerPos {
   const viewportRight = document.documentElement.clientWidth;
   // On touch screens the pin's widened hit area counts too.
   const reach = MARKER_SIZE + (isCoarsePointer() ? HIT_SLOP : 0);
   let left = rect.right - MARKER_OFFSET;
   if (rect.right <= viewportRight) left = Math.min(left, viewportRight - reach);
   return {
-    top: Math.max(0, rect.top + window.scrollY - MARKER_OFFSET),
-    left: Math.max(0, left) + window.scrollX,
+    top: Math.max(0, rect.top + (fixed ? 0 : window.scrollY) - MARKER_OFFSET),
+    left: Math.max(0, left) + (fixed ? 0 : window.scrollX),
+    fixed,
   };
 }
 
@@ -409,6 +470,8 @@ export class MarkerManager {
     const validKeys = new Set<string>();
     // A marker appearing or disappearing changes which markers cluster.
     let visibilityChanged = false;
+    // So does one turning fixed on screen or back (a header pinned on scroll).
+    let regroup = false;
 
     for (const entry of this.entries) {
       for (let i = 0; i < entry.feedback.annotations.length; i++) {
@@ -473,7 +536,9 @@ export class MarkerManager {
         }
 
         if (!wasVisible) visibilityChanged = true;
-        entry.positions[i] = markerPosition(resolved.rect);
+        const pos = markerPosition(resolved.rect, isFixedOnScreen(resolved.element));
+        if (entry.positions[i]?.fixed !== pos.fixed) regroup = true;
+        entry.positions[i] = pos;
         markerEl.style.display = "flex";
         this.applyConfidenceStyle(markerEl, resolved.confidence, entry.feedback);
       }
@@ -487,10 +552,8 @@ export class MarkerManager {
       if (!validKeys.has(key)) this.hiddenRecheckAt.delete(key);
     }
 
-    if (visibilityChanged) {
-      this.buildClusters();
-      this.bus.emit("markers:placed");
-    }
+    if (visibilityChanged || regroup) this.buildClusters();
+    if (visibilityChanged) this.bus.emit("markers:placed");
     this.applyClusterPositions();
 
     // Re-render the pinned highlight rectangle so it tracks the layout after
@@ -572,7 +635,9 @@ export class MarkerManager {
     for (const annotation of feedback.annotations) {
       const found = resolveAnnotation(toAnchorData(annotation), toRectData(annotation));
       const resolved = found && isPinnable(found) ? found : null;
-      const pos = resolved ? markerPosition(resolved.rect) : { top: 0, left: 0 };
+      const pos = resolved
+        ? markerPosition(resolved.rect, isFixedOnScreen(resolved.element))
+        : { top: 0, left: 0, fixed: false };
       const marker = this.createMarker(index, feedback, pos);
       if (resolved) this.applyConfidenceStyle(marker, resolved.confidence, feedback);
       else marker.style.display = "none";
@@ -618,6 +683,8 @@ export class MarkerManager {
         const itemJ = allItems[j];
         if (!itemJ) continue;
         const b = itemJ.pos;
+        // A pin fixed on screen meets a page pin at one scroll offset only.
+        if (a.fixed !== b.fixed) continue;
         const dist = Math.sqrt((a.left - b.left) ** 2 + (a.top - b.top) ** 2);
         if (dist < CLUSTER_DISTANCE) {
           cluster.entries.push(itemJ.entry);
@@ -644,6 +711,9 @@ export class MarkerManager {
     for (let i = 0; i < cluster.entries.length; i++) {
       const m = clusterMarker(cluster, i);
       if (!m) continue;
+      // The fan keeps this mode: a cluster only fans out of a stack, and a pin
+      // changing mode regroups the pins into new, folded clusters.
+      m.style.position = base.fixed ? "fixed" : "absolute";
       m.style.top = `${baseTop + (isSolo ? 0 : i * 3)}px`;
       m.style.left = `${baseLeft + (isSolo ? 0 : i * 3)}px`;
       m.style.zIndex = String(i + 1);
@@ -765,13 +835,13 @@ export class MarkerManager {
     }
   }
 
-  private createMarker(number: number, feedback: FeedbackResponse, pos: { top: number; left: number }): HTMLElement {
+  private createMarker(number: number, feedback: FeedbackResponse, pos: MarkerPos): HTMLElement {
     const { status } = feedback;
     const look = pinLook(status, feedback.type, this.colors);
 
     const marker = el("div", {
       style: /* css */ `
-        position:absolute;
+        position:${pos.fixed ? "fixed" : "absolute"};
         top:${pos.top}px;
         left:${pos.left}px;
         width:26px;height:26px;
@@ -962,11 +1032,13 @@ export class MarkerManager {
 
       const typeColor = getTypeColor(feedback.type, this.colors);
       const rect = resolved.rect;
+      // On the screen with its anchor, as the pin (#574).
+      const fixed = isFixedOnScreen(resolved.element);
       const highlight = el("div", {
         style: /* css */ `
-          position:absolute;
-          top:${rect.top + window.scrollY}px;
-          left:${rect.left + window.scrollX}px;
+          position:${fixed ? "fixed" : "absolute"};
+          top:${rect.top + (fixed ? 0 : window.scrollY)}px;
+          left:${rect.left + (fixed ? 0 : window.scrollX)}px;
           width:${rect.width}px;height:${rect.height}px;
           border:2px solid ${typeColor};
           background:${typeColor}0c;
