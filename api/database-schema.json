@@ -1,0 +1,69 @@
+{
+  "SitepingFeedback": {
+    "fields": {
+      "id": {"type":"String","default":"cuid()","isId":true},
+      "projectName": {"type":"String","maxLength":191},
+      "type": {"type":"String"},
+      "message": {"type":"String","nativeType":"Text","maxLength":5000},
+      "status": {"type":"String","default":"\"open\""},
+      "url": {"type":"String","maxLength":2000},
+      "urlPattern": {"type":"String","optional":true,"maxLength":2000},
+      "screenshotUrl": {"type":"String","optional":true,"nativeType":"Text","maxLength":1500000},
+      "screenshotRegion": {"type":"Json","optional":true},
+      "diagnostics": {"type":"Json","optional":true},
+      "viewport": {"type":"String","maxLength":50},
+      "userAgent": {"type":"String","maxLength":500},
+      "authorName": {"type":"String","maxLength":200},
+      "authorEmail": {"type":"String","maxLength":200},
+      "clientId": {"type":"String","isUnique":true,"maxLength":191},
+      "resolvedAt": {"type":"DateTime","optional":true},
+      "createdAt": {"type":"DateTime","default":"now()"},
+      "updatedAt": {"type":"DateTime","isUpdatedAt":true},
+      "annotations": {"type":"SitepingAnnotation","relation":{"kind":"1-to-many","model":"SitepingAnnotation"}},
+      "comments": {"type":"SitepingComment","relation":{"kind":"1-to-many","model":"SitepingComment"}}
+    },
+    "indexes": [["projectName"],["projectName","status","createdAt"],["projectName","url"]]
+  },
+  "SitepingAnnotation": {
+    "fields": {
+      "id": {"type":"String","default":"cuid()","isId":true},
+      "feedbackId": {"type":"String"},
+      "feedback": {"type":"SitepingFeedback","relation":{"kind":"many-to-1","model":"SitepingFeedback","fields":["feedbackId"],"references":["id"],"onDelete":"Cascade"}},
+      "cssSelector": {"type":"String","nativeType":"Text","maxLength":2000},
+      "xpath": {"type":"String","nativeType":"Text","maxLength":2000},
+      "textSnippet": {"type":"String","nativeType":"Text","maxLength":500},
+      "elementTag": {"type":"String","maxLength":191},
+      "elementId": {"type":"String","optional":true,"maxLength":191},
+      "textPrefix": {"type":"String","nativeType":"Text","maxLength":200},
+      "textSuffix": {"type":"String","nativeType":"Text","maxLength":200},
+      "fingerprint": {"type":"String","maxLength":200},
+      "neighborText": {"type":"String","nativeType":"Text","maxLength":500},
+      "anchorKey": {"type":"String","optional":true,"maxLength":200},
+      "xPct": {"type":"Float"},
+      "yPct": {"type":"Float"},
+      "wPct": {"type":"Float"},
+      "hPct": {"type":"Float"},
+      "scrollX": {"type":"Float"},
+      "scrollY": {"type":"Float"},
+      "viewportW": {"type":"Int"},
+      "viewportH": {"type":"Int"},
+      "devicePixelRatio": {"type":"Float","default":"1"},
+      "createdAt": {"type":"DateTime","default":"now()"}
+    },
+    "indexes": [["feedbackId"]]
+  },
+  "SitepingComment": {
+    "fields": {
+      "id": {"type":"String","default":"cuid()","isId":true},
+      "feedbackId": {"type":"String"},
+      "feedback": {"type":"SitepingFeedback","relation":{"kind":"many-to-1","model":"SitepingFeedback","fields":["feedbackId"],"references":["id"],"onDelete":"Cascade"}},
+      "body": {"type":"String","nativeType":"Text","maxLength":5000},
+      "authorName": {"type":"String","maxLength":200},
+      "authorEmail": {"type":"String","maxLength":200},
+      "authorRole": {"type":"String","default":"\"client\""},
+      "clientId": {"type":"String","isUnique":true,"maxLength":191},
+      "createdAt": {"type":"DateTime","default":"now()"}
+    },
+    "indexes": [["feedbackId","createdAt"]]
+  }
+}

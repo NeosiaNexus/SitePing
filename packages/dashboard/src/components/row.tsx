@@ -2,7 +2,7 @@ import type { FeedbackRecord } from "@siteping/core";
 import type { ReactElement } from "react";
 import { formatAbsolute, formatRelativeTime, pathFromUrl, safeScreenshotUrl, toDateTimeAttr } from "../format.js";
 import { getStatusLabel, getTypeLabel } from "../i18n/index.js";
-import { STATUS_ICONS, useInboxUi } from "./context.js";
+import { statusIcon, useInboxUi } from "./context.js";
 import { CameraIcon } from "./icons.js";
 
 interface RowProps {
@@ -22,7 +22,7 @@ interface RowProps {
 /** One feedback line in the listbox — density-aware, ellipsized, keyboard-driven from the root. */
 export function Row({ record, domId, focused, selected, leaving, onSelect, refCallback }: RowProps): ReactElement {
   const { t, locale } = useInboxUi();
-  const StatusIcon = STATUS_ICONS[record.status];
+  const StatusIcon = statusIcon(record.status);
   const typeLabel = getTypeLabel(record.type, t);
   const path = pathFromUrl(record.url);
   const className = `spd-row${focused ? " spd-row-focused" : ""}${leaving ? " spd-row-leaving" : ""}`;

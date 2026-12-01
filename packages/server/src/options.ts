@@ -218,9 +218,11 @@ export interface SitepingHandlerBaseOptions<Principal> {
   ): CommentPayload | Promise<CommentPayload>;
   /**
    * Transform each record right before it is serialized in a response, e.g.
-   * read-time redaction. `clientId` is stripped, and `authorEmail` blanked
-   * when the requester may not read it, afterwards — on the record and on
-   * each comment of its thread.
+   * read-time redaction. It receives the record as the store returned it,
+   * columns of your own included. Afterwards, only the documented fields
+   * are sent (never `clientId`, nor a key the store or this callback adds),
+   * and `authorEmail` is blanked when the requester may not read it, on the
+   * record and on each comment of its thread.
    */
   presentFeedback?(feedback: FeedbackRecord, context: SitepingRequestContext<Principal>): FeedbackRecord;
   /** Lifecycle side effects — see `SitepingLifecycleHooks`. */

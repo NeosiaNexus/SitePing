@@ -32,6 +32,8 @@ bun run verify             # build + api:check + check + lint + test:run — the
 bun run pkg-checks         # publint + attw on every published package (same script CI runs)
 bun run api:check          # built public API of the 1.0 packages vs api/*.api.md (see Public API snapshots)
 bun run api:update         # rewrite api/*.api.md from the build, after an intended API change
+bun run schema:update      # rewrite api/database-schema.json after an intended change to SITEPING_MODELS
+                           # (see Database schema snapshot)
 bun run check:consistency  # locale counts/lists + demo pickers, package registration, fix-dts chains, esbuild override,
                            # fileURLToPath in tooling, no @prisma/client import in adapter-prisma, workspace dependencies
                            # pinned before publish, one Node floor (engines, CI, demo image, docs),
@@ -454,6 +456,45 @@ When the check fails:
 
 When a package joins the 1.0 set, add it to `PACKAGES` in
 `scripts/api-surface.mjs` and run `bun run api:update`.
+
+## Database schema snapshot
+
+`api/database-schema.json` records `SITEPING_MODELS`
+(`packages/core/src/schema.ts`), the models `npx @siteping/cli sync` writes
+into every install's Prisma schema: each field's type, nullability, default,
+`@id`, `@unique`, `@updatedAt`, native type, `maxLength` and relation, one line
+per field, and each model's indexes. The schema freezes at 1.0, so
+`packages/core/__tests__/schema-snapshot.test.ts`, part of `bun run test:run`
+and of CI, fails when the models no longer match the snapshot.
+
+It also refuses, against the committed snapshot, what a database that already
+holds rows can't follow within a major:
+
+- a removed model or field;
+- a field whose type or relation changed, or a nullable field made required;
+- a new required field on an existing model without a literal default
+  (`'"open"'`, `"0"`, `"true"`; not `cuid()` or `now()`, which Prisma computes),
+  and a new required `@updatedAt` field without `default: "now()"`:
+  `ADD COLUMN … NOT NULL` fails on a table that has rows. A new model is
+  exempt, since its table starts empty;
+- a default, on any field, of a column MySQL stores as `TEXT`, `BLOB` or
+  `JSON` (`nativeType` `Text`, `MediumText` or `LongText`, a `String` whose
+  `maxLength` exceeds 191, which `sync` widens to a text type, `Json`, `Bytes`):
+  MySQL refuses it (ERROR 1101).
+
+When the test fails:
+
+1. If a rule fails, the change would break existing databases: rework it (make
+   the column nullable, or give it a literal default). `bun run schema:update`
+   refuses to rewrite the snapshot while a rule fails.
+2. If only the snapshot differs and the change is intended, run
+   `bun run schema:update` and commit `api/database-schema.json` with the
+   change. Reviewers read the schema diff there. Index changes show up too,
+   though semver does not cover indexes.
+3. A major that breaks the schema on purpose deletes
+   `api/database-schema.json` and runs `bun run schema:update` to start a new
+   baseline, in a `!` commit, with the migration in its upgrade guide. CI never
+   writes a missing snapshot: it fails until the new one is committed.
 
 ## Pull Request Guidelines
 

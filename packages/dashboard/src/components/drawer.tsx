@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatAbsolute, formatRelativeTime, recordPageUrl, shortId, toDateTimeAttr } from "../format.js";
 import { getStatusLabel, getTypeLabel } from "../i18n/index.js";
 import type { InboxRecord, InboxSiteUrl, InboxState } from "../types.js";
-import { STATUS_ICONS, trapTab, useInboxUi } from "./context.js";
+import { statusIcon, trapTab, useInboxUi } from "./context.js";
 import { Diagnostics } from "./diagnostics.js";
 import { EvidenceCard } from "./evidence-card.js";
 import { CloseIcon, ExternalIcon, TrashIcon } from "./icons.js";
@@ -83,7 +83,7 @@ export function Drawer({
   // Null for non-http(s) record URLs — the link/CTA render as plain text / not at all.
   const pageUrl = recordPageUrl(record, { siteUrl });
   const deepLink = recordPageUrl(record, { siteUrl, deepLinkParam });
-  const StatusIcon = STATUS_ICONS[record.status];
+  const StatusIcon = statusIcon(record.status);
 
   return (
     <>
