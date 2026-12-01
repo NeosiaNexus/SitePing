@@ -41,11 +41,11 @@
   "homepage": "https://siteping.dev",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NeosiaNexus/SitePing.git",
+    "url": "git+https://github.com/siteping/siteping.git",
     "directory": "packages/adapter-memory"
   },
   "bugs": {
-    "url": "https://github.com/NeosiaNexus/SitePing/issues"
+    "url": "https://github.com/siteping/siteping/issues"
   },
   "publishConfig": {
     "access": "public"

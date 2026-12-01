@@ -26,7 +26,7 @@
   },
   "homepage": "https://siteping.dev",
   "bugs": {
-    "url": "https://github.com/NeosiaNexus/SitePing/issues"
+    "url": "https://github.com/siteping/siteping/issues"
   },
   "keywords": [
     "siteping",
@@ -37,7 +37,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/NeosiaNexus/SitePing.git",
+    "url": "git+https://github.com/siteping/siteping.git",
     "directory": "packages/core"
   }
 }

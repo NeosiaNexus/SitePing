@@ -12,7 +12,7 @@ Thanks for your interest in contributing! This guide covers everything you need 
 ## Setup
 
 ```bash
-git clone https://github.com/NeosiaNexus/SitePing.git
+git clone https://github.com/siteping/siteping.git
 cd SitePing
 bun install
 ```
@@ -35,7 +35,7 @@ bun run api:update         # rewrite api/*.api.md from the build, after an inten
 bun run check:consistency  # locale counts/lists + demo pickers, package registration, fix-dts chains, esbuild override,
                            # fileURLToPath in tooling, no @prisma/client import in adapter-prisma, workspace dependencies
                            # pinned before publish, one Node floor (engines, CI, publish jobs, demo image, docs),
-                           # Renovate's bundled dev dependency list
+                           # Renovate's bundled dev dependency list, one repository URL (packages, scaffold, all-contributors)
 bun run knip               # dead files / exports / dependencies
 bun run skew               # published packages vs this change, both ways (needs a build and npm, see below)
 bun run new:locale <code>  # scaffold a new built-in locale (see Adding a Locale)
@@ -344,7 +344,7 @@ headroom stays around 1 kB and every kilobyte is a decision.
 
 ## Supply-chain posture
 
-The repo is scored by [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/NeosiaNexus/SitePing)
+The repo is scored by [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/siteping/siteping)
 on every push to `main`. Three of its checks are deliberately left alone, and
 each one looks like an easy win until you measure it:
 

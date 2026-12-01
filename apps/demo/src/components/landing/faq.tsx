@@ -69,7 +69,7 @@ export function Faq() {
             <p className="mt-6 max-w-[22rem] text-lg leading-relaxed text-mist">
               Something missing?{" "}
               <a
-                href="https://github.com/NeosiaNexus/SitePing/issues"
+                href="https://github.com/siteping/siteping/issues"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="focus-ring rounded text-paper underline decoration-line-strong underline-offset-4 transition-colors duration-150 hover:decoration-paper/60"

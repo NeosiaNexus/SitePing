@@ -35,6 +35,10 @@
 //  12. Renovate's list of bundled dev dependencies (the ones whose bumps keep
 //      a releasing commit type) differs from the devDependencies a tsup
 //      `noExternal` inlines into a published package.
+//  13. a package's `repository` or `bugs` URL, the adapter scaffold's, or the
+//      all-contributors owner and name differ from the root `repository`:
+//      npm refuses a provenance publish whose `repository.url` is not the
+//      repository that built it (E422).
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -475,6 +479,46 @@ for (const pkgPath of Object.keys(manifest)) {
         `.github/renovate.json rule "${rule.description.slice(0, 40)}…" lists [${listed}] but the bundled devDependencies are [${expected}]`,
       );
     }
+  }
+}
+
+// --- 13. One repository URL --------------------------------------------------
+
+// The provenance of every tarball names the repository that built it, and
+// npm checks it against `repository.url` (exact case). The root is the source
+// of truth: a moved or renamed repository changes it, and this check lists
+// every place that did not follow.
+const rootRepoUrl = JSON.parse(read("package.json")).repository?.url ?? "";
+const repoSlug = /^git\+https:\/\/github\.com\/([^/]+\/[^/]+)\.git$/.exec(rootRepoUrl)?.[1];
+if (!repoSlug) {
+  errors.push(
+    `package.json repository.url must read "git+https://github.com/<owner>/<repo>.git" (found "${rootRepoUrl}")`,
+  );
+} else {
+  const issuesUrl = `https://github.com/${repoSlug}/issues`;
+  for (const dir of readdirSync(join(root, "packages"))) {
+    const pkgPath = `packages/${dir}`;
+    if (!existsSync(join(root, pkgPath, "package.json"))) continue;
+    const pkg = JSON.parse(read(`${pkgPath}/package.json`));
+    if (pkg.repository?.url !== rootRepoUrl) {
+      errors.push(`${pkgPath} repository.url is "${pkg.repository?.url}" but the root's is "${rootRepoUrl}"`);
+    }
+    if (pkg.repository?.directory !== pkgPath) {
+      errors.push(`${pkgPath} repository.directory is "${pkg.repository?.directory}", expected "${pkgPath}"`);
+    }
+    if (pkg.bugs?.url !== issuesUrl) {
+      errors.push(`${pkgPath} bugs.url is "${pkg.bugs?.url}", expected "${issuesUrl}"`);
+    }
+  }
+  const scaffold = read("scripts/new-adapter.mjs");
+  if (!scaffold.includes(`url: "${rootRepoUrl}"`) || !scaffold.includes(`url: "${issuesUrl}"`)) {
+    errors.push(`scripts/new-adapter.mjs does not scaffold repository "${rootRepoUrl}" and bugs "${issuesUrl}"`);
+  }
+  const contributors = JSON.parse(read(".all-contributorsrc"));
+  if (`${contributors.projectOwner}/${contributors.projectName}` !== repoSlug) {
+    errors.push(
+      `.all-contributorsrc names ${contributors.projectOwner}/${contributors.projectName} but the repository is ${repoSlug}`,
+    );
   }
 }
 

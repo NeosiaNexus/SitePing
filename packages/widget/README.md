@@ -9,7 +9,7 @@
 
 The widget of SitePing, the open-source, self-hosted alternative to Marker.io. Your clients draw rectangles (or right-click, or tap an element on a phone), leave comments and reply in a thread, directly on your dev or staging site, anchored to the exact DOM element.
 
-Part of [SitePing](https://github.com/NeosiaNexus/SitePing) · **[live demo](https://siteping.dev/demo)** · **[documentation](https://siteping.dev/docs/widget)**.
+Part of [SitePing](https://github.com/siteping/siteping) · **[live demo](https://siteping.dev/demo)** · **[documentation](https://siteping.dev/docs/widget)**.
 
 ## Install
 
@@ -58,4 +58,4 @@ Every option with its real default and behavior: **[siteping.dev/docs/widget/con
 
 ## License
 
-[MIT](https://github.com/NeosiaNexus/SitePing/blob/main/LICENSE)
+[MIT](https://github.com/siteping/siteping/blob/main/LICENSE)

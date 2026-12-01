@@ -155,7 +155,7 @@ export function Hero() {
       <div className="pointer-events-none relative mx-auto flex w-full max-w-[78rem] flex-1 flex-col justify-center px-6 pb-28 pt-32 sm:pt-36 lg:px-10">
         <a
           data-intro
-          href="https://github.com/NeosiaNexus/SitePing"
+          href="https://github.com/siteping/siteping"
           target="_blank"
           rel="noopener noreferrer"
           className="press focus-ring pointer-events-auto mb-8 inline-flex w-fit cursor-pointer items-center gap-2 rounded-full py-1.5 pl-2 pr-3.5 text-sm text-mist transition-[color,background-color,border-color,transform] duration-150 ease-[ease] surface hover:text-paper"
