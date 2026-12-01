@@ -17,6 +17,7 @@ const { mockState } = vi.hoisted(() => {
   const state = {
     confidence: 1,
     element: null as Element | null,
+    elementQueue: [] as Element[], // per-call anchors, before `element` (two pins on two anchors)
     returnNull: false,
     rectQueue: [] as Array<{ x: number; y: number; w: number; h: number }>,
     nullSchedule: [] as boolean[], // sequential per-call nulls
@@ -58,7 +59,7 @@ vi.mock(new URL("../../src/dom/resolver.js", import.meta.url).pathname, () => ({
     const next = mockState.rectQueue.shift();
     const rect = next ? new DOMRect(next.x, next.y, next.w, next.h) : new DOMRect(100, 100, 200, 100);
     return {
-      element: mockState.element,
+      element: mockState.elementQueue.shift() ?? mockState.element,
       rect,
       confidence: mockState.confidence,
       strategy: "css" as const,
@@ -163,6 +164,7 @@ describe("MarkerManager", () => {
     tooltip = createMockTooltip();
     mockState.confidence = 1;
     mockState.element = null;
+    mockState.elementQueue = [];
     mockState.returnNull = false;
     mockState.rectQueue = [];
     mockState.nullSchedule = [];
@@ -1260,6 +1262,190 @@ describe("MarkerManager", () => {
       }
       add.mockRestore();
       remove.mockRestore();
+    });
+  });
+
+  describe("anchor in a position: fixed box (#574)", () => {
+    let scrollY = 0;
+    const pin = (id: string) => document.querySelector<HTMLElement>(`[data-feedback-id="${id}"]`)!;
+    /** Where a pin is on screen: a fixed pin stays put, an absolute one goes up with the page. */
+    const screenTop = (m: HTMLElement) => parseFloat(m.style.top) - (m.style.position === "fixed" ? 0 : scrollY);
+    const highlights = () =>
+      Array.from(document.getElementById("siteping-markers")!.children as HTMLCollectionOf<HTMLElement>).filter(
+        (c) => !c.dataset.feedbackId,
+      );
+    /** The link's box, 20px below the top of the screen: a fixed box keeps it whatever the scroll. */
+    const LINK = { x: 100, y: 20, w: 200, h: 30 };
+    const whole = { xPct: 0, yPct: 0, wPct: 1, hPct: 1 };
+
+    // jsdom's own `scrollY`: deleted rather than restored, it would read
+    // `undefined` in every later test.
+    const jsdomScrollY = Object.getOwnPropertyDescriptor(window, "scrollY")!;
+
+    beforeEach(() => {
+      scrollY = 0;
+      Object.defineProperty(window, "scrollY", { configurable: true, get: () => scrollY });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      Object.defineProperty(window, "scrollY", jsdomScrollY);
+      for (const node of document.querySelectorAll("[data-test-host]")) node.remove();
+      document.documentElement.removeAttribute("style");
+    });
+
+    /** A link in nested boxes, styled outermost first. */
+    function mount(styles: string[]): HTMLElement {
+      const link = document.createElement("a");
+      link.getBoundingClientRect = () => new DOMRect(LINK.x, LINK.y, LINK.w, LINK.h);
+      let node: HTMLElement = link;
+      for (const style of [...styles].reverse()) {
+        const box = document.createElement("div");
+        box.setAttribute("style", style);
+        box.appendChild(node);
+        node = box;
+      }
+      node.dataset.testHost = "";
+      document.body.appendChild(node);
+      return link;
+    }
+
+    /** Resolutions to come, in order: one per anchor. */
+    function queue(anchors: Element[]): void {
+      for (const anchor of anchors) {
+        mockState.elementQueue.push(anchor);
+        mockState.rectQueue.push(LINK);
+      }
+    }
+
+    /**
+     * One feedback per anchor, each annotating the anchor's whole box. The
+     * first pass resolves them again (render fills no anchor cache), later
+     * ones read the cached anchor's box.
+     */
+    function renderOn(...anchors: [string, Element][]): void {
+      const elements = anchors.map(([, anchor]) => anchor);
+      queue(elements);
+      markers.render(anchors.map(([id]) => makeFeedback({ id, annotations: [makeAnnotation(whole)] })));
+      queue(elements);
+    }
+
+    it("keeps the pin on a link in a fixed header while the page scrolls", () => {
+      renderOn(["fb-header", mount(["position:fixed;top:0;left:0;right:0"])]);
+      expect(screenTop(pin("fb-header"))).toBe(7);
+
+      // No pass has run yet: the pin must not travel with the page.
+      scrollY = 500;
+      expect(screenTop(pin("fb-header"))).toBe(7);
+    });
+
+    it("keeps it there through a reposition pass, whatever the scroll", () => {
+      vi.useFakeTimers();
+      renderOn(["fb-header", mount(["position:fixed"])]);
+
+      scrollY = 500;
+      window.dispatchEvent(new Event("scroll"));
+      vi.advanceTimersByTime(400);
+      scrollY = 0;
+
+      expect(pin("fb-header").style.display).toBe("flex");
+      expect(screenTop(pin("fb-header"))).toBe(7);
+    });
+
+    it.each([
+      ["a fixed box", true, ["position:fixed"]],
+      ["a fixed box with its own transform", true, ["position:fixed;transform:translateY(0)"]],
+      ["a transformed box in a fixed box", true, ["position:fixed", "transform:scale(1)"]],
+      ["a fixed box in a transformed box", false, ["transform:translateZ(0)", "position:fixed"]],
+      ["a fixed box in a box with a translate", false, ["translate:0 1px", "position:fixed"]],
+      ["a fixed box in a filtered box", false, ["filter:blur(0)", "position:fixed"]],
+      ["a fixed box in a box with paint containment", false, ["contain:paint", "position:fixed"]],
+      ["a fixed box in a box with content-visibility: auto", false, ["content-visibility:auto", "position:fixed"]],
+      ["a fixed box in a box about to transform", false, ["will-change:opacity, transform", "position:fixed"]],
+      ["a fixed box in a box about to change its opacity", true, ["will-change:opacity", "position:fixed"]],
+      ["a fixed box in a filtered box in a fixed box", true, ["position:fixed", "filter:blur(0)", "position:fixed"]],
+      ["a sticky header, which moves until it sticks", false, ["position:sticky;top:0"]],
+      ["a box in the page", false, ["position:relative"]],
+    ])("%s: fixed on screen is %s", (_, fixed, styles) => {
+      renderOn(["fb-box", mount(styles)]);
+      scrollY = 500;
+
+      expect(pin("fb-box").style.position).toBe(fixed ? "fixed" : "absolute");
+      expect(screenTop(pin("fb-box"))).toBe(fixed ? 7 : 7 - 500);
+    });
+
+    it("does not count a filter on the root element, which contains no fixed box", () => {
+      document.documentElement.setAttribute("style", "filter:grayscale(1)");
+      renderOn(["fb-header", mount(["position:fixed"])]);
+
+      expect(pin("fb-header").style.position).toBe("fixed");
+    });
+
+    it("finds the fixed box across a shadow root and a slot", () => {
+      // In a shadow root whose host sits in a fixed header.
+      const header = mount(["position:fixed"]);
+      const shadowLink = document.createElement("a");
+      shadowLink.getBoundingClientRect = header.getBoundingClientRect;
+      const shadowHost = document.createElement("span");
+      header.parentElement!.appendChild(shadowHost);
+      shadowHost.attachShadow({ mode: "open" }).appendChild(shadowLink);
+      // Slotted, from the light DOM, into a fixed box of the shadow tree.
+      const slotHost = document.createElement("div");
+      slotHost.dataset.testHost = "";
+      const slotted = document.createElement("a");
+      slotted.getBoundingClientRect = header.getBoundingClientRect;
+      slotHost.appendChild(slotted);
+      const bar = document.createElement("div");
+      bar.setAttribute("style", "position:fixed");
+      bar.appendChild(document.createElement("slot"));
+      slotHost.attachShadow({ mode: "open" }).appendChild(bar);
+      document.body.appendChild(slotHost);
+
+      renderOn(["fb-shadow", shadowLink], ["fb-slotted", slotted]);
+
+      expect(pin("fb-shadow").style.position).toBe("fixed");
+      expect(pin("fb-slotted").style.position).toBe("fixed");
+    });
+
+    it("keeps a fixed pin and a page pin apart, though they meet at this scroll", () => {
+      renderOn(["fb-header", mount(["position:fixed"])], ["fb-page", mount(["position:static"])]);
+
+      expect(screenTop(pin("fb-header"))).toBe(screenTop(pin("fb-page")));
+      expect(pin("fb-header").style.left).toBe(pin("fb-page").style.left);
+      expect(document.querySelector(".sp-cluster-badge")).toBeNull();
+    });
+
+    it("follows a header that a scroll makes fixed, and stops clustering it with the page", () => {
+      vi.useFakeTimers();
+      const link = mount(["position:static"]);
+      renderOn(["fb-header", link], ["fb-page", mount(["position:static"])]);
+      expect(document.querySelector(".sp-cluster-badge")).not.toBeNull();
+
+      // The host pins its header past a threshold: a style flip, no DOM change.
+      link.parentElement!.style.position = "fixed";
+      scrollY = 500;
+      window.dispatchEvent(new Event("scroll"));
+      vi.advanceTimersByTime(400);
+
+      expect(pin("fb-header").style.position).toBe("fixed");
+      expect(screenTop(pin("fb-header"))).toBe(7);
+      expect(document.querySelector(".sp-cluster-badge")).toBeNull();
+    });
+
+    it("pins the highlight of a fixed anchor to the screen too", () => {
+      const link = mount(["position:fixed"]);
+      renderOn(["fb-header", link]);
+      scrollY = 500;
+      mockState.elementQueue = [];
+      mockState.rectQueue = [];
+      queue([link]);
+
+      markers.showHighlight(makeFeedback({ id: "fb-header", annotations: [makeAnnotation(whole)] }));
+
+      const [box] = highlights();
+      expect(box?.style.position).toBe("fixed");
+      expect(box?.style.top).toBe("20px");
+      expect(box?.style.left).toBe("100px");
     });
   });
 
