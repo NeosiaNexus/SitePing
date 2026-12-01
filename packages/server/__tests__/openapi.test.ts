@@ -56,6 +56,10 @@ describe("OpenAPI document", () => {
     expect([...(names ?? [])].sort()).toEqual([...LIST_QUERY_KEYS].sort());
   });
 
+  it("forbids no unknown key: the handler drops what it does not know, so a newer client is never refused", () => {
+    expect(JSON.stringify(document)).not.toContain('"additionalProperties":false');
+  });
+
   it("keeps the element schemas of length-checked arrays", () => {
     const { schemas } = document.components as { schemas: Record<string, { properties: Record<string, unknown> }> };
     expect(schemas.FeedbackCreate?.properties.annotations).toMatchObject({

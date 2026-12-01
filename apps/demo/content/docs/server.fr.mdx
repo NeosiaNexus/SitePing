@@ -606,6 +606,7 @@ Chaque réponse de liste porte `protocol`, la version du protocole que parle le 
 Ce que la 1.x garde stable :
 
 - **Un endpoint, aiguillé par la méthode et le corps.** Un corps de `POST` avec un `feedbackId` poste un commentaire, tout autre crée un feedback ; un corps de `DELETE` avec un `commentId` supprime un commentaire, tout autre supprime du feedback. La charge utile d'une ressource ne porte jamais la clé de l'autre.
+- **Ce qu'un serveur ne connaît pas, il l'ignore.** Une clé de corps ou un paramètre de requête qu'il ne lit pas est écarté, jamais refusé : un ajout d'un client plus récent ne coûte aucune requête face à un serveur 1.x plus ancien.
 - **`DELETE` porte un corps JSON.** `fetch` l'envoie et chaque runtime visé par le handler le lit, mais HTTP ne donne pas de sens défini à un tel corps, et certains proxys le suppriment — la requête répond alors `400`. Placez l'endpoint derrière un proxy qui le transmet.
 - **Trois `409`, aucun ne vaut un réessai :** un feedback dont le `clientId` est déjà utilisé par un autre projet ; un commentaire dont le `clientId` est déjà utilisé sur un autre feedback ; un commentaire `client` sur un fil qui en compte déjà 100.
 - **Les codes de statut et les formes JSON font contrat, pas les chaînes `error`.** Elles sont en anglais et informatives, et une version mineure peut en reformuler une : basez-vous sur le statut.
@@ -613,7 +614,7 @@ Ce que la 1.x garde stable :
 
 ### Les limites de validation à connaître
 
-Le corps entier ≤ `maxBodyBytes` (4 Mio) · `message` ≤ 5000 caractères · `annotations` ≤ 50 par feedback · `body` d'un commentaire ≤ 5000 caractères, 100 commentaires `client` par fil (les réponses `team` ne sont pas plafonnées) · `screenshotDataUrl` ≤ 1,5 Mo, JPEG/PNG/WebP uniquement · `diagnostics` ≤ 50 entrées console + 20 réseau · `projectName` ≤ 191 caractères · `clientId` ≤ 191 caractères et doit correspondre à `[a-zA-Z0-9_-]+` · `authorEmail` suit le même motif Unicode que la fenêtre d'identité du widget (`françois@exemple.fr` passe), donc une adresse acceptée par la fenêtre n'est jamais refusée ici.
+Le corps entier ≤ `maxBodyBytes` (4 Mio) · `message` ≤ 5000 caractères · `annotations` ≤ 50 par feedback · `body` d'un commentaire ≤ 5000 caractères, 100 commentaires `client` par fil (les réponses `team` ne sont pas plafonnées) · `screenshotDataUrl` ≤ 1,5 Mo, JPEG/PNG/WebP uniquement · `diagnostics` ≤ 50 entrées console + 20 réseau · `projectName` ≤ 191 caractères · `clientId` ≤ 191 caractères et doit correspondre à `[a-zA-Z0-9_-]+` · l'identifiant d'enregistrement que nomme une requête (`id`, `feedbackId`, `commentId`) ≤ 200 caractères · `authorEmail` suit le même motif Unicode que la fenêtre d'identité du widget (`françois@exemple.fr` passe), donc une adresse acceptée par la fenêtre n'est jamais refusée ici.
 
 ## Webhooks
 
