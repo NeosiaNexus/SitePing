@@ -1,9 +1,9 @@
 ---
 title: Passer à la 1.0
-description: Chaque changement cassant entre les dernières versions 0.x et la 1.0, package par package, avec ce qu'il faut modifier.
+description: Chaque changement cassant sur le chemin de la 0.x à la 1.0, package par package, avec ce qu'il faut modifier.
 ---
 
-Cette page vous fait passer des dernières versions 0.x — `@siteping/widget` 0.11, `@siteping/dashboard` 0.2, `@siteping/server` 0.1, `@siteping/adapter-prisma` 0.6, `@siteping/cli` 0.5 — à la 1.0, la ligne que couvre le [Versionnage](/fr/docs/versioning). La plupart des changements sont des erreurs de compilation que votre vérificateur de types vous signale ; les quelques changements de comportement sont regroupés à part, dans la dernière section de chaque package.
+Cette page vous fait passer à la 1.0 depuis la dernière version de chaque ligne 0.x antérieure aux changements de la 1.0 : `@siteping/widget` 0.11, `@siteping/dashboard` 0.2, `@siteping/server` 0.1, `@siteping/adapter-prisma` 0.6, `@siteping/cli` 0.5, `@siteping/adapter-kit` 0.1, `@siteping/adapter-memory` et `@siteping/adapter-localstorage` 0.5. Ces changements sont arrivés avec la mineure suivante de chacun (widget 0.12, dashboard 0.3, server 0.2, adapter-prisma 0.7, cli 0.6, adapter-kit 0.2, adapter-memory et adapter-localstorage 0.6), les dernières mineures 0.x à casser quoi que ce soit, et avec leurs correctifs : sur la dernière version de ces lignes, tout ce qui suit est déjà en place. La 1.0 est la ligne que couvre le [Versionnage](/fr/docs/versioning). La plupart des changements sont des erreurs de compilation que votre vérificateur de types vous signale ; les quelques changements de comportement sont regroupés à part, sous « Les changements de comportement » à la fin de leur package.
 
 À partir de la 1.0.0, la 0.x ne reçoit plus de correctifs de sécurité : voir la [politique de sécurité](https://github.com/siteping/siteping/blob/main/SECURITY.md#supported-versions).
 
@@ -12,9 +12,11 @@ Cette page vous fait passer des dernières versions 0.x — `@siteping/widget` 0
 1. **Mettez à jour les packages 1.0 ensemble** — `@siteping/widget`, `@siteping/dashboard`, `@siteping/server`, `@siteping/adapter-prisma`, `@siteping/adapter-memory`, `@siteping/adapter-localstorage`, `@siteping/adapter-kit`, `@siteping/cli`. Tout widget ou dashboard 1.x fonctionne avec tout serveur 1.x ; un serveur 0.x n'est pas pris en charge.
 2. **Passez à Node.js 22 ou plus** sur le serveur, en CI et partout où vous lancez la CLI.
 3. **Synchronisez le schéma** avec `npx @siteping/cli sync`, puis appliquez-le — `npx prisma migrate dev` (ou `db push`). Sur MySQL, cela élargit des colonnes ; une installation plus ancienne reçoit aussi la table des commentaires.
-4. **Lancez votre vérificateur de types.** Cherchez dans votre code `InboxTheme`, `Identity`, `TFunction`, `FeedbackCreateSchemaInput`, les appels `setStatus(` / `setType(` sur l'état de l'inbox, `stats.resolved` dans un dictionnaire `registerLocale`, et les appels à `createSitepingHandler` qui passent à la fois `prisma` et `store`.
+4. **Lancez votre vérificateur de types.** Cherchez dans votre code `InboxTheme`, `Identity`, `TFunction`, `FeedbackCreateSchemaInput`, les appels `setStatus(` / `setType(` sur l'état de l'inbox, `stats.resolved` dans un dictionnaire `registerLocale`, les appels à `createSitepingHandler` qui passent à la fois `prisma` et `store`, et un `duplicateBehavior` passé à `testSitepingStore`.
 5. **Une installation par `<script>` sur un site déployé** a besoin de `forceShow` — voir [plus bas](#le-bundle-script-reste-masqué-sur-un-site-déployé).
 6. **Avec une `apiKey`**, décidez si les relecteurs qui ne l'ont pas voient les pins et les fils existants : `publicEndpoints: ["GET", "POST", "OPTIONS"]` — voir [la section serveur](#les-listes-sous-une-apikey).
+7. **Un store à vous** doit lever `StoreDuplicateError` sur un `clientId` répété : lancez la suite de conformité contre lui, voir [Les stores personnalisés](#les-stores-personnalisés).
+8. **Vos propres champs**, comme une colonne ajoutée à une table SitePing ou une clé qu'ajoute `presentFeedback`, n'atteignent plus les réponses ni les webhooks génériques : voir [les changements de comportement du serveur](#les-changements-de-comportement-1).
 
 ## Partout
 
@@ -113,6 +115,9 @@ Ils compilent comme avant et ne font que se comporter autrement :
 - **« Tout supprimer » attend jusqu'à 60 secondes** et n'est jamais renvoyé après un délai dépassé.
 - **L'export CSV commence par une marque d'ordre des octets UTF-8**, pour qu'Excel lise les accents — retirez-la si un script analyse le fichier.
 - **Une liste refusée écrit un avertissement dans la console**, qui explique `publicEndpoints` (voir [Les listes sous une `apiKey`](#les-listes-sous-une-apikey)).
+- **Le widget est redessiné** : le panneau flotte en feuille au-dessus de la page, et les pins, la popup de commentaire et l'infobulle sont redessinés. Sur un grand écran, un clic sur la page ferme désormais le panneau, sauf si une réponse y est en cours de saisie, tout comme Échap pressé sur la page. Les options gardent leur sens ; l'apparence elle-même [n'est pas couverte](/fr/docs/versioning#ce-qui-nest-pas-couvert) par le versionnage.
+- **Un clic en mode annotation commente l'élément sous le pointeur**, comme le faisait déjà un appui sur téléphone ; la 0.x l'écartait comme un rectangle accidentel. **La catégorie est facultative** : Envoyer ne demande qu'un message, et un feedback envoyé sans catégorie est enregistré en `other` ; attendez-vous à en voir davantage dans votre tri et vos webhooks.
+- **Un envoi affiche son résultat à l'écran** : un court message dit que le feedback est envoyé, enregistré sur cet appareil, ou non envoyé. Enregistré signifie que la file hors ligne l'a pris, et la popup se ferme désormais, là où la 0.x la laissait ouverte ; `onError` reçoit toujours cet échec.
 
 ## @siteping/dashboard
 
@@ -157,8 +162,12 @@ Le widget écrit un avertissement dans la console quand sa liste est refusée. U
 ### Nouveau en 1.0, rien à changer
 
 - Les erreurs de configuration portent un `code` stable (`CONFIG_STORE_MISSING`…), reconnu avec `isSitepingConfigError` — voir [Erreurs de configuration](/fr/docs/server#erreurs-de-configuration). Les messages ne changent pas.
-- Chaque envoi de webhook porte un en-tête `X-Siteping-Event` ; les changements de statut, les suppressions et les réponses sont des [événements](/fr/docs/server#événements) à activer. Le corps de `feedback.created` est identique octet pour octet.
-- Le protocole est publié sous `@siteping/server/openapi.json`, et les réponses de liste portent une version `protocol` — voir [Le protocole](/fr/docs/server#le-protocole).
+- Chaque envoi de webhook porte un en-tête `X-Siteping-Event` ; les changements de statut, les suppressions et les réponses sont des [événements](/fr/docs/server#événements) à activer. Le corps de `feedback.created` garde ses champs documentés, même si ses clés peuvent arriver dans un autre ordre, ce qu'un parseur JSON ignore.
+- Le protocole est publié sous `@siteping/server/openapi.json`. Chaque réponse, erreurs et preflights compris, nomme sa version dans un en-tête `X-Siteping-Protocol`, exposé aux origines de `allowedOrigins`, et les réponses de liste la portent en `protocol` : voir [Le protocole](/fr/docs/server#le-protocole).
+
+### Les changements de comportement
+
+- **Seuls les champs documentés quittent le serveur.** Une réponse ou le corps d'un webhook générique porte les champs du [protocole](/fr/docs/server#le-protocole), sur un feedback, ses annotations et ses commentaires. Une colonne que vous avez ajoutée à une table SitePing, une clé que renvoie un store personnalisé et une clé qu'ajoute `presentFeedback` restent désormais sur le serveur. `presentFeedback` peut toujours réécrire un champ documenté, et les hooks de cycle de vie reçoivent toujours l'enregistrement tel que le store l'a renvoyé. Voir [Ce que les réponses exposent](/fr/docs/server#ce-que-les-réponses-exposent).
 
 ## @siteping/adapter-prisma
 
@@ -184,6 +193,11 @@ Avec un `screenshotStorage`, `PrismaStore` insère d'abord le feedback, envoie l
 
 Un schéma MySQL synchronisé par une CLI antérieure garde des colonnes `VARCHAR(191)` que certaines valeurs dépassent (`422` à l'envoi). Lancez `npx @siteping/cli sync`, puis migrez — voir [Schéma de base de données](/fr/docs/adapters/prisma#schéma-de-base-de-données). PostgreSQL, SQLite et CockroachDB ne voient aucun changement.
 
+### Les changements de comportement
+
+- **Sur PostgreSQL, une URL de page trop longue pour l'index `(projectName, url)` répond `422`** au lieu de `500`, comme toute valeur trop longue pour le store : une entrée d'index tient 2704 octets, ce qu'une longue URL en caractères non ASCII peut dépasser. Le widget ne réessaie plus un tel envoi et ne le met plus en file ; `onError` reçoit une erreur `VALIDATION`.
+- **Sur MySQL, « Tout supprimer » ne retire que le projet qui porte exactement le nom demandé.** La collation des tables ignore la casse, les accents et les espaces finaux : la suppression emportait donc aussi les feedbacks de `ACME ` ou `Acmé` avec ceux de `acme`. Ces feedbacks restent désormais, et apparaissent toujours dans les listes de `acme`, qui comparent les noms de la même façon. Voir [Schéma de base de données](/fr/docs/adapters/prisma#schéma-de-base-de-données).
+
 ## Les stores personnalisés
 
 ### `verifyProjectOwnership` est obligatoire
@@ -199,13 +213,17 @@ class KvStore implements SitepingStore {
 }
 ```
 
+### Un `clientId` répété lève `StoreDuplicateError`
+
+`createFeedback` appelé avec un `clientId` déjà enregistré doit lever `StoreDuplicateError` et garder l'enregistrement existant. Renvoyer cet enregistrement, ce que la 0.x permettait, n'est plus conforme : le handler rattrape l'erreur et répond au rejeu avec l'enregistrement existant, et l'optionnel `createFeedbackIfAbsent` le signale toujours en `{ created: false }`. `createCollectionStore`, et avec lui `MemoryStore` et `LocalStorageStore`, lèvent aussi désormais : un code qui appelle leur `createFeedback` deux fois avec un même `clientId` reçoit l'erreur. `testSitepingStore` le vérifie, et son option `duplicateBehavior` disparaît.
+
 ### De nouveaux cas de conformité
 
 `testSitepingStore` vérifie désormais le texte qui contient NUL ou un surrogate isolé (enregistré tel quel, ou avec U+FFFD — `toStorableText` de `@siteping/adapter-kit` s'en charge), une réponse rejouée via l'optionnel `addCommentIfAbsent`, et, quand vous passez `failWrites`, que les écritures en échec rejettent avec `StorePersistenceError`. Une suite qui passait en 0.x peut demander le premier correctif ; voir [la suite de conformité](/fr/docs/adapters/writing-an-adapter#la-preuve--la-suite-de-conformité).
 
 ## Depuis une 0.x plus ancienne
 
-Si vous avez sauté des versions, ces changements datent d'avant la dernière 0.x :
+Si vous venez d'une version antérieure, ces changements vous concernent aussi :
 
 - **Widget 0.11** — `minViewportWidth` vaut `0` par défaut (au lieu de `768`), si bien que le widget s'affiche sur téléphone. Passez `minViewportWidth: 768` pour l'écarter des écrans étroits.
 - **adapter-prisma 0.6.7** — `createSitepingHandler` délègue à `@siteping/server` (installé avec lui) et accepte toutes les options du serveur ; ses types sont réexportés.
