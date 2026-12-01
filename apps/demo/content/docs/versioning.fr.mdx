@@ -106,6 +106,7 @@ Une API couverte est dépréciée dans une mineure : `@deprecated` dans sa TSDoc
 ## Comment c'est garanti
 
 - **Snapshots d'API.** La CI compare la surface de types et les exports à l'exécution de chaque point d'entrée 1.0, une fois construits, avec des snapshots versionnés dans le dépôt (`bun run api:check`) : un changement de l'API publique est un diff relu, jamais un effet de bord.
+- **Snapshot du schéma.** Un test compare `SITEPING_MODELS` à un snapshot versionné dans le dépôt (`api/database-schema.json`) et, par rapport à lui, refuse une table ou une colonne supprimée, un type changé, et une nouvelle colonne qu'une base qui contient déjà des lignes ne peut pas ajouter.
 - **Tests de types.** Des fichiers `*.test-d.ts` verrouillent les contrats qui ne doivent ni s'assouplir ni se restreindre — unions de config, interface de store, maps d'événements.
 - **La suite de conformité** tourne sur chaque store fourni.
 - **Les changelogs** sont générés depuis les commits, et un commit cassant ne peut pas passer inaperçu : son `!` le range sous « BREAKING CHANGES ».
