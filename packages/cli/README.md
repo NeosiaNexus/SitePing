@@ -8,6 +8,8 @@ Set up and check [SitePing](https://github.com/siteping/siteping) from the comma
 
 **[Documentation](https://siteping.dev/docs/cli)**
 
+**Stable.** 1.x follows the [versioning policy](https://siteping.dev/docs/versioning): nothing it covers breaks before 2.0.
+
 ## Usage
 
 ```bash
