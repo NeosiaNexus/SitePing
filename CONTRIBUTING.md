@@ -34,8 +34,9 @@ bun run api:check          # built public API of the 1.0 packages vs api/*.api.m
 bun run api:update         # rewrite api/*.api.md from the build, after an intended API change
 bun run check:consistency  # locale counts/lists + demo pickers, package registration, fix-dts chains, esbuild override,
                            # fileURLToPath in tooling, no @prisma/client import in adapter-prisma, workspace dependencies
-                           # pinned before publish, one Node floor (engines, CI, publish jobs, demo image, docs),
-                           # Renovate's bundled dev dependency list, one repository URL (packages, scaffold, all-contributors)
+                           # pinned before publish, one Node floor (engines, CI, demo image, docs),
+                           # Renovate's bundled dev dependency list, one repository URL (packages, scaffold, all-contributors),
+                           # trusted publishing (publish jobs in npm-publish, id-token, Node 24+, no npm token)
 bun run knip               # dead files / exports / dependencies
 bun run skew               # published packages vs this change, both ways (needs a build and npm, see below)
 bun run new:locale <code>  # scaffold a new built-in locale (see Adding a Locale)
