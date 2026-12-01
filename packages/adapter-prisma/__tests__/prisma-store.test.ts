@@ -225,6 +225,75 @@ describe("PrismaStore — store error translation", () => {
     }
   });
 
+  describe("PostgreSQL's index row size limit", () => {
+    // What PostgreSQL 17 raised, through Prisma, for a URL of 964 random CJK
+    // characters (2864 bytes in UTF-8): the `(projectName, url)` btree index
+    // holds an entry of 2704 bytes at most.
+    const indexRowMessage =
+      'index row size 2880 exceeds btree version 4 maximum 2704 for index \\"SitepingFeedback_projectName_url_idx\\"';
+    /** Prisma's Rust query engine (5, 6): an unknown request error, the SQLSTATE in its message only. */
+    const fromQueryEngine = (sqlState: string, message = indexRowMessage) =>
+      Object.assign(
+        new Error(
+          `\nInvalid \`this.prisma.sitepingFeedback.create()\` invocation:\n\n\nError occurred during query execution:\nConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "${sqlState}", message: "${message}", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })`,
+        ),
+        { name: "PrismaClientUnknownRequestError", clientVersion: "6.19.3" },
+      );
+    /** A driver adapter (`@prisma/adapter-pg`, Prisma 7): P2039, the SQLSTATE in `meta`. */
+    const fromDriverAdapter = (sqlState: string, message = indexRowMessage) =>
+      Object.assign(new Error(`Database error. Code: \`${sqlState}\`. Message: \`${message}\``), {
+        name: "PrismaClientKnownRequestError",
+        code: "P2039",
+        meta: {
+          modelName: "SitepingFeedback",
+          driverAdapterError: {
+            name: "DriverAdapterError",
+            cause: { originalCode: sqlState, originalMessage: message, kind: "postgres", code: sqlState },
+          },
+        },
+      });
+    const input = {
+      projectName: "p",
+      type: "bug" as const,
+      message: "m",
+      status: "open" as const,
+      url: `https://example.com/${"漢".repeat(1000)}`,
+      viewport: "1x1",
+      userAgent: "ua",
+      authorName: "a",
+      authorEmail: "a@example.com",
+      clientId: "c1",
+      annotations: [],
+    };
+
+    it.each([
+      ["the query engine", fromQueryEngine("54000")],
+      ["a driver adapter", fromDriverAdapter("54000")],
+    ])("createFeedback throws StoreValueTooLongError on SQLSTATE 54000 from %s", async (_, original) => {
+      const prisma = spyDelegate();
+      prisma.sitepingFeedback.create.mockRejectedValue(original);
+      const error = await new PrismaStore(prisma).createFeedback(input).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(StoreValueTooLongError);
+      expect((error as Error).cause).toBe(original);
+    });
+
+    it.each([
+      ["another SQLSTATE from the query engine", fromQueryEngine("53300", "sorry, too many clients already")],
+      ["another SQLSTATE from a driver adapter", fromDriverAdapter("57014", "canceling statement due to user request")],
+      ["an error that is not Prisma's quoting the engine", new Error(fromQueryEngine("54000").message)],
+      [
+        "a driver adapter error of another database",
+        Object.assign(fromDriverAdapter("54000"), {
+          meta: { driverAdapterError: { cause: { originalCode: "54000", kind: "mysql" } } },
+        }),
+      ],
+    ])("lets %s through untouched", async (_, original) => {
+      const prisma = spyDelegate();
+      prisma.sitepingFeedback.create.mockRejectedValue(original);
+      await expect(new PrismaStore(prisma).createFeedback(input)).rejects.toBe(original);
+    });
+  });
+
   it("lets unrelated errors through untouched", async () => {
     const prisma = spyDelegate();
     const outage = new Error("connection refused");
