@@ -28,8 +28,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
+import type { FeedbackRecord } from "@siteping/core";
 import { testSitepingStore } from "@siteping/core/testing";
-import { afterAll, describe } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { syncPrismaModels } from "../../cli/src/generators/prisma.js";
 import { type PrismaModelDelegate, PrismaStore, type SitepingPrismaClient } from "../src/index.js";
 
@@ -141,4 +142,53 @@ describe(`PrismaStore on ${provider}, Prisma ${prismaMajor}`, () => {
     },
     { caseInsensitiveSearch: searchIgnoresCase },
   );
+
+  it("reads annotations in submission order, even once a row has moved on disk", async () => {
+    await prisma.sitepingAnnotation.deleteMany({ where: {} });
+    await prisma.sitepingFeedback.deleteMany({ where: {} });
+    const store = new PrismaStore(prisma, { caseInsensitiveSearch });
+    const submitted = ["#a", "#b", "#c", "#d", "#e", "#f", "#g", "#h"];
+    const created = await store.createFeedback({
+      projectName: "order",
+      type: "bug",
+      message: "m",
+      status: "open",
+      url: "https://example.com/",
+      viewport: "1x1",
+      userAgent: "ua",
+      authorName: "a",
+      authorEmail: "a@example.com",
+      clientId: "annotation-order",
+      annotations: submitted.map((cssSelector) => ({
+        cssSelector,
+        xpath: "/html/body",
+        textSnippet: "",
+        elementTag: "DIV",
+        textPrefix: "",
+        textSuffix: "",
+        fingerprint: "0:0:0",
+        neighborText: "",
+        xPct: 0,
+        yPct: 0,
+        wPct: 1,
+        hPct: 1,
+        scrollX: 0,
+        scrollY: 0,
+        viewportW: 1280,
+        viewportH: 800,
+        devicePixelRatio: 1,
+      })),
+    });
+    // PostgreSQL writes an updated row as a new version at the end of the
+    // table, so a read without `orderBy` returns this one last.
+    await prisma.sitepingAnnotation.update({
+      where: { id: created.annotations[0]?.id },
+      data: { textSnippet: "moved" },
+    });
+    const selectors = (record: FeedbackRecord | null | undefined) => record?.annotations.map((a) => a.cssSelector);
+
+    expect(selectors(created)).toEqual(submitted);
+    expect(selectors(await store.findByClientId("annotation-order"))).toEqual(submitted);
+    expect(selectors((await store.getFeedbacks({ projectName: "order" })).feedbacks[0])).toEqual(submitted);
+  });
 });
