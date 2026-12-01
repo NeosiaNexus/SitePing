@@ -11,6 +11,8 @@ The widget of SitePing, the open-source, self-hosted alternative to Marker.io. Y
 
 Part of [SitePing](https://github.com/siteping/siteping) · **[live demo](https://siteping.dev/demo)** · **[documentation](https://siteping.dev/docs/widget)**.
 
+**Stable.** 1.x follows the [versioning policy](https://siteping.dev/docs/versioning): nothing it covers breaks before 2.0.
+
 ## Install
 
 ```bash

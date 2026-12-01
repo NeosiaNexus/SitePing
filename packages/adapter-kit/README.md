@@ -27,6 +27,8 @@ testSitepingStore(() => createMyStore());
 
 **[Full guide → siteping.dev/docs/adapters/writing-an-adapter](https://siteping.dev/docs/adapters/writing-an-adapter)**
 
+**Stable.** 1.x follows the [versioning policy](https://siteping.dev/docs/versioning): nothing it covers breaks before 2.0.
+
 ## License
 
 MIT

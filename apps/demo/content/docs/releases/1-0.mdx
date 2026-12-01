@@ -1,0 +1,57 @@
+---
+title: SitePing 1.0
+description: The first stable release, what it promises, what it contains, and how to get there from 0.x.
+---
+
+SitePing 1.0.0 is the first stable release of the packages you install to run it. From this release on, every 1.x release keeps your code compiling, your stored feedback resolving, and your widget, inbox and server talking to one another. The details are in the [versioning policy](/docs/versioning).
+
+## What 1.0 promises
+
+Within 1.x, nothing the [versioning policy](/docs/versioning) covers breaks:
+
+- **The public API** of every entry point: exports, options, events, error codes, translation keys.
+- **The HTTP protocol** between the widget, the inbox and the server, also shipped as an OpenAPI document (`@siteping/server/openapi.json`). Every response names the protocol version in an `X-Siteping-Protocol` header, so a newer client can tell what an older 1.x server supports.
+- **The database schema** the CLI writes. A minor may add a table or a column, always one a database that already holds rows can take, and the store keeps working until you sync.
+- **The attributes you put on your pages** (`data-siteping-ignore`, `data-feedback-anchor`) and the anchors stored with each feedback, which every later 1.x widget keeps resolving.
+
+A breaking change waits for 2.0, after a deprecation in a 1.x minor. Security fixes ship for 1.x; the 0.x line of these packages gets none from now on ([security policy](https://github.com/siteping/siteping/blob/main/SECURITY.md#supported-versions)).
+
+## The packages
+
+These eight packages move to 1.0.0 together. Any 1.x widget or inbox works with any 1.x server.
+
+| Package | What it is |
+|---|---|
+| `@siteping/widget` | The feedback widget your clients use on your site |
+| `@siteping/dashboard` | `<SitepingInbox />`, the triage inbox for your team, and the headless `useSitepingInbox()` |
+| `@siteping/server` | The HTTP endpoint, over any store and any framework that speaks the Fetch API |
+| `@siteping/adapter-prisma` | The Prisma store, on PostgreSQL, MySQL and SQLite |
+| `@siteping/adapter-memory` | An in-memory store, for tests and demos |
+| `@siteping/adapter-localstorage` | A store in the browser, for prototypes without a server |
+| `@siteping/adapter-kit` | The toolkit and conformance suite for writing your own store |
+| `@siteping/cli` | `init`, `sync`, `status` and `doctor` |
+
+Three packages stay on 0.x for now, and keep working with the 1.x server: [`@siteping/adapter-drizzle`](/docs/adapters/drizzle) and [`@siteping/screenshot-storage`](/docs/adapters/screenshot-storage), whose public types follow drizzle-orm until its own 1.0, and [`@siteping/integration-issues`](/docs/issue-trackers), whose issue tracker interface is still settling. See [Packages still on 0.x](/docs/versioning#packages-still-on-0x).
+
+## What you get
+
+- **Feedback anchored to the page.** Clients draw a rectangle, right-click, or tap an element on a phone. Each annotation is tied to the DOM element it was left on, with several signals to find that element again after a deploy, inside shadow roots too. See [how anchoring works](/docs/widget/anchoring).
+- **Threads.** Reviewers reply in the widget, your team answers from the inbox, through the endpoint you already mounted.
+- **A triage inbox.** Statuses, filters, keyboard-first navigation, light and dark themes, deep links back to the annotated page.
+- **Screenshots and diagnostics**, both opt-in: a JPEG of the annotated area with privacy masking, and console and network capture.
+- **Reliable sending.** A failed send retries with backoff, then waits in a queue for the next page load.
+- **Your infrastructure.** Your server, your database, your access rules: an `apiKey`, or your own `access` policy over your sessions. Webhooks to Slack, Discord or your own receiver.
+- **Nine languages** built in, in the widget and in the inbox.
+- **Tested where it runs.** In CI, the Prisma store passes the store conformance suite on PostgreSQL, MySQL and SQLite, across Prisma 5, 6 and 7. The packages support Node.js 22 or later, and React 18 or 19 for the React parts.
+
+## Upgrading from 0.x
+
+The [upgrade guide](/docs/upgrade) lists every change between the last 0.x releases and 1.0, package by package. In short:
+
+1. Upgrade the eight packages above together.
+2. Run `npx @siteping/cli sync`, then apply the migration.
+3. Run your type checker: the few renamed or removed names show up as compile errors.
+
+## Thank you
+
+SitePing 1.0 carries code, translations, bug reports and ideas from many contributors, listed in the [README](https://github.com/siteping/siteping#contributors). Thank you all.

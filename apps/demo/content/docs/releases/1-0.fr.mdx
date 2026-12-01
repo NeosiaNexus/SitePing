@@ -1,0 +1,57 @@
+---
+title: SitePing 1.0
+description: La première version stable, ce qu'elle garantit, ce qu'elle contient, et comment y arriver depuis la 0.x.
+---
+
+SitePing 1.0.0 est la première version stable des packages que vous installez pour le faire tourner. À partir de cette version, chaque release 1.x garde votre code compilable, vos feedbacks enregistrés résolubles, et votre widget, votre inbox et votre serveur capables de se parler. Le détail est dans la [politique de versions](/fr/docs/versioning).
+
+## Ce que la 1.0 garantit
+
+Au sein de la 1.x, rien de ce que couvre la [politique de versions](/fr/docs/versioning) ne casse :
+
+- **L'API publique** de chaque point d'entrée : exports, options, événements, codes d'erreur, clés de traduction.
+- **Le protocole HTTP** entre le widget, l'inbox et le serveur, livré aussi sous forme de document OpenAPI (`@siteping/server/openapi.json`). Chaque réponse annonce la version du protocole dans un en-tête `X-Siteping-Protocol` : un client plus récent sait ainsi ce que gère un serveur 1.x plus ancien.
+- **Le schéma de base de données** que la CLI écrit. Une mineure peut ajouter une table ou une colonne, toujours de celles qu'une base qui contient déjà des lignes peut recevoir, et le store continue de fonctionner tant que vous n'avez pas synchronisé.
+- **Les attributs que vous posez sur vos pages** (`data-siteping-ignore`, `data-feedback-anchor`) et les ancres enregistrées avec chaque feedback, que tout widget 1.x ultérieur continue de résoudre.
+
+Un changement cassant attend la 2.0, après une dépréciation dans une mineure 1.x. Les correctifs de sécurité sortent pour la 1.x ; la ligne 0.x de ces packages n'en reçoit plus à partir de maintenant ([politique de sécurité](https://github.com/siteping/siteping/blob/main/SECURITY.md#supported-versions)).
+
+## Les packages
+
+Ces huit packages passent ensemble en 1.0.0. Tout widget ou inbox 1.x fonctionne avec tout serveur 1.x.
+
+| Package | Ce que c'est |
+|---|---|
+| `@siteping/widget` | Le widget de feedback que vos clients utilisent sur votre site |
+| `@siteping/dashboard` | `<SitepingInbox />`, l'inbox de tri pour votre équipe, et le `useSitepingInbox()` sans interface |
+| `@siteping/server` | Le point d'accès HTTP, sur n'importe quel store et n'importe quel framework qui parle l'API Fetch |
+| `@siteping/adapter-prisma` | Le store Prisma, sur PostgreSQL, MySQL et SQLite |
+| `@siteping/adapter-memory` | Un store en mémoire, pour les tests et les démos |
+| `@siteping/adapter-localstorage` | Un store dans le navigateur, pour prototyper sans serveur |
+| `@siteping/adapter-kit` | La boîte à outils et la suite de conformité pour écrire votre propre store |
+| `@siteping/cli` | `init`, `sync`, `status` et `doctor` |
+
+Trois packages restent en 0.x pour l'instant, et fonctionnent avec le serveur 1.x : [`@siteping/adapter-drizzle`](/fr/docs/adapters/drizzle) et [`@siteping/screenshot-storage`](/fr/docs/adapters/screenshot-storage), dont les types publics suivent drizzle-orm jusqu'à sa propre 1.0, et [`@siteping/integration-issues`](/fr/docs/issue-trackers), dont l'interface vers les gestionnaires de tickets se stabilise encore. Voir [Les packages encore en 0.x](/fr/docs/versioning#les-packages-encore-en-0x).
+
+## Ce que vous obtenez
+
+- **Des feedbacks ancrés dans la page.** Vos clients tracent un rectangle, font un clic droit, ou touchent un élément sur téléphone. Chaque annotation est liée à l'élément du DOM sur lequel elle a été laissée, avec plusieurs signaux pour retrouver cet élément après un déploiement, y compris dans les shadow roots. Voir [comment fonctionne l'ancrage](/fr/docs/widget/anchoring).
+- **Des fils de discussion.** Les relecteurs répondent dans le widget, votre équipe répond depuis l'inbox, par le point d'accès que vous avez déjà monté.
+- **Une inbox de tri.** Statuts, filtres, navigation au clavier d'abord, thèmes clair et sombre, liens directs vers la page annotée.
+- **Captures et diagnostics**, tous deux sur option : un JPEG de la zone annotée avec masquage des données sensibles, et la capture de la console et du réseau.
+- **Un envoi fiable.** Un envoi qui échoue est retenté avec un délai croissant, puis attend dans une file le chargement de page suivant.
+- **Votre infrastructure.** Votre serveur, votre base de données, vos règles d'accès : une `apiKey`, ou votre propre politique `access` sur vos sessions. Des webhooks vers Slack, Discord ou votre propre récepteur.
+- **Neuf langues** intégrées, dans le widget et dans l'inbox.
+- **Testé là où il tourne.** En CI, le store Prisma passe la suite de conformité des stores sur PostgreSQL, MySQL et SQLite, avec Prisma 5, 6 et 7 selon les voies. Les packages prennent en charge Node.js 22 et plus, et React 18 ou 19 pour les parties React.
+
+## Passer de la 0.x à la 1.0
+
+Le [guide de migration](/fr/docs/upgrade) liste chaque changement entre les dernières versions 0.x et la 1.0, package par package. En bref :
+
+1. Mettez à jour ensemble les huit packages ci-dessus.
+2. Lancez `npx @siteping/cli sync`, puis appliquez la migration.
+3. Lancez votre vérificateur de types : les quelques noms renommés ou retirés apparaissent comme des erreurs de compilation.
+
+## Merci
+
+SitePing 1.0 porte du code, des traductions, des signalements de bugs et des idées venus de nombreux contributeurs, listés dans le [README](https://github.com/siteping/siteping#contributors). Merci à toutes et à tous.

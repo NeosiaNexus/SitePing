@@ -8,6 +8,8 @@ The production server adapter for [SitePing](https://github.com/siteping/sitepin
 
 **[Documentation](https://siteping.dev/docs/adapters/prisma)** · **[live demo](https://siteping.dev/demo)**
 
+**Stable.** 1.x follows the [versioning policy](https://siteping.dev/docs/versioning): nothing it covers breaks before 2.0.
+
 ## Install
 
 ```bash

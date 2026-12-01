@@ -8,6 +8,8 @@ The HTTP endpoint of [SitePing](https://github.com/siteping/siteping) over any s
 
 **[Documentation](https://siteping.dev/docs/server)**
 
+**Stable.** 1.x follows the [versioning policy](https://siteping.dev/docs/versioning): nothing it covers breaks before 2.0.
+
 ## Install
 
 ```bash

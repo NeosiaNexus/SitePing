@@ -52,8 +52,8 @@ registry. It checks what is already on npm against your change: the latest
 published adapters against `main`'s `@siteping/server` (a strict type-check of
 a consumer and of the adapters' own declarations, plus a create-and-list round
 trip), and the widget and dashboard clients against the oldest supported
-server (`MINIMUM_SERVER` in `scripts/version-skew.mjs`: the latest release
-until 1.0). A failure names the published package and the step that broke.
+server (`MINIMUM_SERVER` in `scripts/version-skew.mjs`). A failure names the
+published package and the step that broke.
 Keep the old shape — deprecate instead of removing, add optional members,
 feature-detect in the clients. A deliberate break is a `!` commit that lists
 the published version it breaks in the script's `KNOWN_BREAKS`, until the
@@ -396,7 +396,7 @@ Releases are **fully automated** via [Release Please](https://github.com/googlea
 
 **Version bumps are determined by your commit messages:**
 
-| Commit prefix | Version bump (1.0+) | Pre-1.0 bump | Example |
+| Commit prefix | Version bump (1.0+) | Pre-1.0 bump (packages still on 0.x) | Example |
 |--------------|---------------------|-------------|---------|
 | `fix(scope):` | Patch | Patch | `fix(widget): prevent double submit` |
 | `feat(scope):` | Minor | Patch | `feat(panel): add dark mode` |
@@ -406,7 +406,7 @@ Releases are **fully automated** via [Release Please](https://github.com/googlea
 
 > **Note:** The commit scope (`widget`, `cli`) is cosmetic. Release-please routes commits to packages based on which **files** the commit touches, not the scope name.
 
-> **Pre-1.0 behavior** (all current packages): `feat` bumps **patch** instead of minor, breaking changes (`!`) bump **minor** instead of major.
+> **Pre-1.0 behavior**, for the packages still on 0.x (`adapter-drizzle`, `screenshot-storage`, `integration-issues`): `feat` bumps **patch** instead of minor, breaking changes (`!`) bump **minor** instead of major. The eight 1.x packages follow the first column.
 
 > **Every type listed in `changelog-sections`** (`release-please-config.json`: feat, fix, perf, refactor, test, docs, chore) releases the packages whose files it touches — a `docs:` edit to a package README publishes a patch. `build:` and `ci:` are the types that never release. Renovate titles dev-dependency bumps `build(deps-dev)` for that reason (#513), and production bumps `chore(deps)`, which release. The exception is a devDependency that a tsup `noExternal` inlines into a published bundle (the CLI's `commander`, `@clack/prompts`, `@mrleebo/prisma-ast`): it ships, so `.github/renovate.json` keeps it on `chore(deps)` in the production pull request, and `check:consistency` fails when that list and the bundled devDependencies differ.
 

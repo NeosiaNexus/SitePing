@@ -6,9 +6,9 @@ Security fixes ship as a new release of the latest minor of each supported major
 
 | Version | Supported |
 |---------|-----------|
-| Latest 0.x release, until 1.0.0 ships | :white_check_mark: |
-| 1.x, once released | :white_check_mark: |
-| 0.x, from the day 1.0.0 ships | :x: |
+| 1.x of `@siteping/widget`, `dashboard`, `server`, `adapter-prisma`, `adapter-memory`, `adapter-localstorage`, `adapter-kit` and `cli` | :white_check_mark: |
+| 0.x of those eight packages | :x: |
+| Latest 0.x release of `@siteping/adapter-drizzle`, `screenshot-storage` and `integration-issues`, still on 0.x | :white_check_mark: |
 | The previous major, once a new major ships | :white_check_mark: for 6 months, latest minor only |
 
 Node.js lines past their end of life, and peer dependency versions outside a package's declared range, are not supported.

@@ -10,6 +10,8 @@
 
 Part of [SitePing](https://github.com/siteping/siteping) · **[documentation](https://siteping.dev/docs/dashboard)**.
 
+**Stable.** 1.x follows the [versioning policy](https://siteping.dev/docs/versioning): nothing it covers breaks before 2.0.
+
 ## Install
 
 ```bash
