@@ -107,6 +107,85 @@ describe("createSitepingHandler — any store", () => {
   });
 });
 
+describe("createSitepingHandler: what a store returns beyond the protocol", () => {
+  /** A column an operator added to a SitePing table, or a key a custom store keeps. */
+  const OWN_COLUMN = { internalNote: "operator-only-note" };
+
+  /** `feedback` as such a store returns it: the extra key on the record, each annotation and each comment. */
+  function withOwnColumns(feedback: FeedbackRecord): FeedbackRecord {
+    return {
+      ...feedback,
+      ...OWN_COLUMN,
+      annotations: feedback.annotations.map((annotation) => ({ ...annotation, ...OWN_COLUMN })),
+      comments: feedback.comments?.map((comment) => ({ ...comment, ...OWN_COLUMN })),
+    };
+  }
+
+  /** A MemoryStore that answers every read and write with keys of its own, its list page included. */
+  function storeWithOwnColumns(): MemoryStore {
+    const store = new MemoryStore();
+    const create = store.createFeedbackIfAbsent.bind(store);
+    const list = store.getFeedbacks.bind(store);
+    const update = store.updateFeedback.bind(store);
+    const reply = store.addCommentIfAbsent.bind(store);
+    store.createFeedbackIfAbsent = async (data) => {
+      const outcome = await create(data);
+      return { ...outcome, feedback: withOwnColumns(outcome.feedback) };
+    };
+    store.getFeedbacks = async (query) => {
+      const page = await list(query);
+      return { ...page, ...OWN_COLUMN, feedbacks: page.feedbacks.map(withOwnColumns) };
+    };
+    store.updateFeedback = async (id, data) => withOwnColumns(await update(id, data));
+    store.addCommentIfAbsent = async (feedbackId, data) => {
+      const outcome = await reply(feedbackId, data);
+      return { ...outcome, comment: { ...outcome.comment, ...OWN_COLUMN } };
+    };
+    return store;
+  }
+
+  it("sends the documented fields only, on the record, its annotations, its thread and the list", async () => {
+    const handler = createSitepingHandler({
+      store: storeWithOwnColumns(),
+      apiKey: API_KEY,
+      // A redaction hook spreads the record it gets, extra keys included.
+      presentFeedback: (feedback) => ({ ...feedback, message: feedback.message.trim() }),
+    });
+    const auth = { Authorization: `Bearer ${API_KEY}` };
+    const { projectName } = validPayloadNoAnnotations;
+
+    const created = await handler.POST(
+      request("POST", { ...validPayloadNoAnnotations, annotations: [validAnnotation] }),
+    );
+    const { id } = (await created.clone().json()) as FeedbackRecord;
+    const replied = await handler.POST(
+      request("POST", {
+        projectName,
+        feedbackId: id,
+        body: "Still broken",
+        authorName: "Bob",
+        authorEmail: "bob@example.com",
+        clientId: "reply-1",
+      }),
+    );
+    const listed = await handler.GET(listRequest(auth));
+    const updated = await handler.PATCH(request("PATCH", { id, projectName, status: "resolved" }, auth));
+
+    for (const response of [created, replied, listed.clone(), updated.clone()]) {
+      expect(response.status).toBeLessThan(300);
+      expect(await response.text()).not.toContain(OWN_COLUMN.internalNote);
+    }
+    // Still every documented field: the annotation and the reply went out, without their extra keys.
+    const page = (await listed.json()) as { feedbacks: FeedbackRecord[] };
+    for (const feedback of [page.feedbacks[0], (await updated.json()) as FeedbackRecord]) {
+      expect(feedback?.annotations).toEqual([
+        expect.objectContaining({ cssSelector: validAnnotation.anchor.cssSelector }),
+      ]);
+      expect(feedback?.comments).toEqual([expect.objectContaining({ body: "Still broken" })]);
+    }
+  });
+});
+
 describe("createSitepingHandler — apiKey", () => {
   it("rejects a wrong key of the same byte length as the real one", async () => {
     const handler = createSitepingHandler({ store: new MemoryStore(), apiKey: API_KEY });
