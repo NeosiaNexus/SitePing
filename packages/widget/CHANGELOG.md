@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.7](https://github.com/siteping/siteping/compare/widget-v0.12.6...widget-v0.12.7) (2026-12-01)
+
+
+### Bug Fixes
+
+* **widget:** keep a pin on its anchor in a fixed box while the page scrolls ([#584](https://github.com/siteping/siteping/issues/584)) ([85f3f8c](https://github.com/siteping/siteping/commit/85f3f8c509b20563bcb283e3aab03af7d9dfdc3f))
+
 ## [0.12.6](https://github.com/NeosiaNexus/SitePing/compare/widget-v0.12.5...widget-v0.12.6) (2026-11-25)
 
 
