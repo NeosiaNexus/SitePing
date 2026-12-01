@@ -214,9 +214,10 @@ describe("PrismaStore — screenshot cleanup", () => {
     const storage = storageWithDelete();
     const calls: string[] = [];
     prisma.sitepingFeedback.findMany.mockResolvedValue([
-      { screenshotUrl: "https://cdn.example.com/a.jpg" },
-      { screenshotUrl: "https://cdn.example.com/b.jpg" },
-      { screenshotUrl: SAMPLE_DATA_URL },
+      { id: "fb-a", projectName: "p", screenshotUrl: "https://cdn.example.com/a.jpg" },
+      { id: "fb-b", projectName: "p", screenshotUrl: "https://cdn.example.com/b.jpg" },
+      { id: "fb-c", projectName: "p", screenshotUrl: SAMPLE_DATA_URL },
+      { id: "fb-d", projectName: "p", screenshotUrl: null },
     ]);
     prisma.sitepingFeedback.deleteMany.mockImplementation(async () => {
       calls.push("deleteMany");
@@ -228,9 +229,10 @@ describe("PrismaStore — screenshot cleanup", () => {
 
     await new PrismaStore(prisma, { screenshotStorage: storage }).deleteAllFeedbacks("p");
 
-    expect(prisma.sitepingFeedback.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { projectName: "p", screenshotUrl: { not: null } } }),
-    );
+    expect(prisma.sitepingFeedback.findMany).toHaveBeenCalledWith({
+      where: { projectName: "p" },
+      select: { id: true, projectName: true, screenshotUrl: true },
+    });
     expect(calls[0]).toBe("deleteMany");
     expect(calls.slice(1).sort()).toEqual(["https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"]);
   });
@@ -238,7 +240,9 @@ describe("PrismaStore — screenshot cleanup", () => {
   it("deleteAllFeedbacks keeps at most the concurrency limit of screenshot deletes in flight", async () => {
     const storage = storageWithDelete();
     const urls = Array.from({ length: 50 }, (_, index) => `https://cdn.example.com/${index}.jpg`);
-    prisma.sitepingFeedback.findMany.mockResolvedValue(urls.map((screenshotUrl) => ({ screenshotUrl })));
+    prisma.sitepingFeedback.findMany.mockResolvedValue(
+      urls.map((screenshotUrl, index) => ({ id: `fb-${index}`, projectName: "p", screenshotUrl })),
+    );
     let inFlight = 0;
     let peakInFlight = 0;
     const deleted: string[] = [];
@@ -257,11 +261,45 @@ describe("PrismaStore — screenshot cleanup", () => {
     expect(deleted.sort()).toEqual([...urls].sort());
   });
 
-  it("deleteAllFeedbacks does not query screenshots when the storage has no delete hook", async () => {
+  it("deleteAllFeedbacks reads no screenshot URL when the storage has no delete hook", async () => {
     const storage: ScreenshotStorage = { upload: vi.fn() };
+    prisma.sitepingFeedback.findMany.mockResolvedValue([{ id: "fb-1", projectName: "p" }]);
     await new PrismaStore(prisma, { screenshotStorage: storage }).deleteAllFeedbacks("p");
-    expect(prisma.sitepingFeedback.findMany).not.toHaveBeenCalled();
-    expect(prisma.sitepingFeedback.deleteMany).toHaveBeenCalledOnce();
+    expect(prisma.sitepingFeedback.findMany).toHaveBeenCalledWith({
+      where: { projectName: "p" },
+      select: { id: true, projectName: true },
+    });
+    expect(prisma.sitepingFeedback.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: { in: ["fb-1"] } } });
+  });
+
+  it("deleteAllFeedbacks deletes a large project 500 rows at a time, each chunk's screenshots after its rows", async () => {
+    const storage = storageWithDelete();
+    const calls: string[] = [];
+    const rows = Array.from({ length: 1001 }, (_, index) => ({
+      id: `fb-${index}`,
+      projectName: "p",
+      screenshotUrl: `https://cdn.example.com/${index}.jpg`,
+    }));
+    prisma.sitepingFeedback.findMany.mockResolvedValue(rows);
+    prisma.sitepingFeedback.deleteMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) => {
+      calls.push(`rows ${args.where.id.in[0]}..${args.where.id.in.at(-1)}`);
+      return { count: args.where.id.in.length };
+    });
+    storage.delete.mockImplementation(async (url: string) => {
+      if (url.endsWith("/0.jpg") || url.endsWith("/500.jpg") || url.endsWith("/1000.jpg")) calls.push(`shot ${url}`);
+    });
+
+    await new PrismaStore(prisma, { screenshotStorage: storage }).deleteAllFeedbacks("p");
+
+    expect(calls).toEqual([
+      "rows fb-0..fb-499",
+      "shot https://cdn.example.com/0.jpg",
+      "rows fb-500..fb-999",
+      "shot https://cdn.example.com/500.jpg",
+      "rows fb-1000..fb-1000",
+      "shot https://cdn.example.com/1000.jpg",
+    ]);
+    expect(storage.delete).toHaveBeenCalledTimes(1001);
   });
 
   it("a failing delete hook is logged and never fails the deletion", async () => {

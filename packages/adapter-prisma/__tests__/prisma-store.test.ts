@@ -83,6 +83,74 @@ describe("PrismaStore — ordering", () => {
   });
 });
 
+describe("PrismaStore deleteAllFeedbacks under a collation that folds project names", () => {
+  // MySQL's utf8mb4_unicode_ci, which Prisma gives its tables, matches these
+  // three names with one another, so a `projectName` filter finds all three.
+  const lookalikes = ["acme", "ACME ", "Acmé"];
+
+  function input(projectName: string, clientId: string) {
+    return {
+      projectName,
+      type: "bug" as const,
+      message: "m",
+      status: "open" as const,
+      url: "/",
+      viewport: "1x1",
+      userAgent: "ua",
+      authorName: "a",
+      authorEmail: "a@example.com",
+      clientId,
+      annotations: [],
+      screenshotDataUrl: "data:image/jpeg;base64,/9j/4AAQ",
+    };
+  }
+
+  async function seed() {
+    const prisma = fakePrisma({ mysqlCollation: true });
+    const deleted: string[] = [];
+    const store = new PrismaStore(prisma, {
+      screenshotStorage: {
+        upload: async (_dataUrl, { feedbackId }) => ({ url: `https://cdn.example/${feedbackId}.jpg` }),
+        delete: async (url) => {
+          deleted.push(url);
+        },
+      },
+      logger: { warn: () => {} },
+    });
+    const created = [];
+    for (const [index, name] of [...lookalikes, "other"].entries()) {
+      created.push(await store.createFeedback(input(name, `c${index}`)));
+    }
+    return { prisma, store, deleted, created };
+  }
+
+  async function remainingNames(prisma: ReturnType<typeof fakePrisma>): Promise<string[]> {
+    const rows = (await prisma.sitepingFeedback.findMany({ where: {}, select: { projectName: true } })) as {
+      projectName: string;
+    }[];
+    return rows.map((row) => row.projectName).sort();
+  }
+
+  it("deletes the exact project's rows and screenshots, never a lookalike's", async () => {
+    const { prisma, store, deleted, created } = await seed();
+    expect((await store.getFeedbacks({ projectName: "acme" })).total).toBe(3);
+
+    await store.deleteAllFeedbacks("acme");
+
+    expect(await remainingNames(prisma)).toEqual(["ACME ", "Acmé", "other"]);
+    expect(deleted).toEqual([created[0]?.screenshotUrl]);
+  });
+
+  it("deletes a lookalike only when it is the project asked for", async () => {
+    const { prisma, store, deleted, created } = await seed();
+
+    await store.deleteAllFeedbacks("ACME ");
+
+    expect(await remainingNames(prisma)).toEqual(["Acmé", "acme", "other"]);
+    expect(deleted).toEqual([created[1]?.screenshotUrl]);
+  });
+});
+
 describe("PrismaStore — verifyProjectOwnership", () => {
   it("reads only projectName, never the whole row (inline screenshot, diagnostics)", async () => {
     const prisma = spyDelegate();

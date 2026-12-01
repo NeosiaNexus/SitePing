@@ -289,6 +289,13 @@ function toStoreError(error: unknown): unknown {
 }
 
 /**
+ * Most rows one statement of `deleteAllFeedbacks` deletes, by id: bounds its
+ * bound parameters on every database, and the screenshot URLs held between a
+ * chunk and their cleanup, however large the project.
+ */
+const PROJECT_DELETE_CHUNK_SIZE = 500;
+
+/**
  * Whether a persisted `screenshotUrl` points at an object a `ScreenshotStorage`
  * owns — inline `data:` URLs were never uploaded, so there is nothing to delete.
  */
@@ -538,16 +545,6 @@ export class PrismaStore implements SitepingStore {
     });
   }
 
-  /** URLs of the stored screenshots in `projectName` — only fetched when a `delete` hook can use them. */
-  private async storedScreenshotUrls(projectName: string): Promise<string[]> {
-    if (!this.screenshotStorage?.delete) return [];
-    const rows = (await this.prisma.sitepingFeedback.findMany({
-      where: { projectName, screenshotUrl: { not: null } },
-      select: { screenshotUrl: true },
-    })) as ReadonlyArray<{ screenshotUrl: string | null }>;
-    return rows.map((row) => row.screenshotUrl).filter(isStoredScreenshotUrl);
-  }
-
   async findByClientId(clientId: string): Promise<FeedbackRecord | null> {
     return (await this.prisma.sitepingFeedback.findUnique({
       where: { clientId: toStorableText(clientId) },
@@ -687,14 +684,31 @@ export class PrismaStore implements SitepingStore {
     await this.discardScreenshots([deleted?.screenshotUrl]);
   }
 
+  /**
+   * Delete the rows of exactly `projectName`, by id, with their stored
+   * screenshots. A `projectName` filter compares with the column's
+   * collation, and the one Prisma gives MySQL tables (`utf8mb4_unicode_ci`)
+   * ignores case, accents and trailing spaces: `ACME ` and `Acmé` would go
+   * with `acme`. The rows it finds are read back and only those holding the
+   * very name are deleted. The screenshot URLs are only read when a `delete`
+   * hook can use them.
+   */
   async deleteAllFeedbacks(projectName: string): Promise<void> {
     const storableName = toStorableText(projectName);
+    const screenshots = Boolean(this.screenshotStorage?.delete);
+    const rows = (await this.prisma.sitepingFeedback.findMany({
+      where: { projectName: storableName },
+      select: { id: true, projectName: true, ...(screenshots ? { screenshotUrl: true } : {}) },
+    })) as ReadonlyArray<{ id: string; projectName: string; screenshotUrl?: string | null }>;
+    const own = rows.filter((row) => row.projectName === storableName);
     // Rows first, storage second: a failed storage cleanup leaves orphaned
     // objects (acceptable), the reverse would leave rows pointing at deleted
     // screenshots.
-    const screenshotUrls = await this.storedScreenshotUrls(storableName);
-    await this.prisma.sitepingFeedback.deleteMany({ where: { projectName: storableName } });
-    await this.discardScreenshots(screenshotUrls);
+    for (let start = 0; start < own.length; start += PROJECT_DELETE_CHUNK_SIZE) {
+      const chunk = own.slice(start, start + PROJECT_DELETE_CHUNK_SIZE);
+      await this.prisma.sitepingFeedback.deleteMany({ where: { id: { in: chunk.map((row) => row.id) } } });
+      await this.discardScreenshots(chunk.map((row) => row.screenshotUrl));
+    }
   }
 
   /**
