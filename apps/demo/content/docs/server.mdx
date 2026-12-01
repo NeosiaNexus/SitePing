@@ -159,6 +159,7 @@ createSitepingHandler({
 ### What responses expose
 
 - `clientId` is stripped from **every** response, on feedbacks and on their comments.
+- A response carries the [documented fields](#wire-protocol) only, on feedbacks, their annotations and their comments. A column you add to a SitePing table, or a key a custom store returns, stays on the server, and so does one `presentFeedback` adds. Generic [webhooks](#webhooks) follow the same rule.
 - `authorEmail` is blanked unless the request carries a valid `Authorization: Bearer` header — on feedbacks and on the comments of their [threads](/docs/comments). The one exception: a successful `POST` echoes the email back to its author.
 
 Under [`access`](#custom-access), `canReadAuthorEmail` decides instead, for every response — `POST` included — and for the project the request targets.
@@ -565,7 +566,7 @@ createSitepingHandler({
 ```
 
 - **`beforeCreate`** runs on the validated submission, before `authorize` — which sees the project it returns. **`beforeComment`** does the same for a [reply](/docs/comments), `projectName` and `feedbackId` included — so it runs before the feedback is looked up too, and may run for one that turns out not to exist. The `authorRole` it returns stays a claim, `team` being kept only for a caller [your policy vouches for](/docs/comments#who-speaks-as-the-team). Without it, a reply keeps the name and email its client sent.
-- **`presentFeedback`** runs on each record just before it is sent; `clientId` stripping and email redaction still apply after it.
+- **`presentFeedback`** runs on each record just before it is sent, as the store returned it, your own columns included. After it, only the documented fields go out (never `clientId`), and email redaction still applies.
 - **`onCreated`**, **`onUpdated`**, **`onDeleted`** and **`onCommentCreated`** are awaited before the response, so serverless runtimes don't cut them off. A throw is logged and never fails the request: the write already happened. `onCreated` runs once per stored feedback and `onCommentCreated` once per stored [reply](/docs/comments) — the comment record with the `projectName` of its feedback — never for a replayed `clientId`. `onCommentCreated` needs a store implementing `addCommentIfAbsent`, which tells a new reply from a retried one: every bundled store does, and the handler refuses to start without it.
 - **`onDeleting`** runs before the delete, with `{ kind: "single", id, projectName }` or `{ kind: "project", projectName }`. A throw keeps the record and answers `502`.
 
@@ -603,9 +604,12 @@ import spec from "@siteping/server/openapi.json" with { type: "json" };
 
 Every list response carries `protocol`, the version of the protocol the server speaks (`SITEPING_PROTOCOL_VERSION`, exported by `@siteping/server`: `1`). It rises with each addition a client may rely on, so a client checks `protocol >= N` before using what version N added, rather than probing for fields. Servers that predate it send none: read that as `0`.
 
+Every response also names that version in an `X-Siteping-Protocol` header, errors and preflights included, and exposes it to the origins in `allowedOrigins` (`Access-Control-Expose-Headers`). It reaches a client that cannot list: a widget without the `apiKey` gets its `401` on `GET` with the header, and `OPTIONS` asks for no credentials. A server ignores what it does not know (see below), so a 1.x client reads the header before relying on a filter or a field a later version added, rather than send one an older server would drop without a word. A server without the header predates it: fall back to a list's `protocol`.
+
 What 1.x keeps stable:
 
 - **One endpoint, routed by method and body.** A `POST` body with a `feedbackId` posts a comment, any other creates a feedback; a `DELETE` body with a `commentId` deletes a comment, any other deletes feedback. A payload of one resource never carries the other's key.
+- **What a server does not know, it ignores.** A body key or a query parameter it does not read is dropped, never refused, so a later client's addition costs no request against an earlier 1.x server.
 - **`DELETE` carries a JSON body.** `fetch` sends it and every runtime the handler targets reads it, but HTTP gives such a body no defined meaning, and some proxies drop it — the request then answers `400`. Keep the endpoint behind a proxy that forwards it.
 - **Three `409`s, none worth a retry:** a feedback whose `clientId` another project already uses; a comment whose `clientId` is already used on another feedback; a `client` comment on a thread that holds 100 of them.
 - **Status codes and JSON shapes are the contract, `error` strings are not.** They are English and informational, and a minor release may reword one: branch on the status.
@@ -613,7 +617,7 @@ What 1.x keeps stable:
 
 ### Validation limits worth knowing
 
-The whole body ≤ `maxBodyBytes` (4 MiB) · `message` ≤ 5000 chars · `annotations` ≤ 50 per feedback · comment `body` ≤ 5000 chars, 100 `client` comments per thread (`team` replies are not capped) · `screenshotDataUrl` ≤ 1.5 MB, JPEG/PNG/WebP only · `diagnostics` ≤ 50 console + 20 network entries · `projectName` ≤ 191 chars · `clientId` ≤ 191 chars and matches `[a-zA-Z0-9_-]+` · `authorEmail` matches the same Unicode-aware pattern as the widget's identity modal (`françois@exemple.fr` is fine), so an address the modal accepts is never rejected here.
+The whole body ≤ `maxBodyBytes` (4 MiB) · `message` ≤ 5000 chars · `annotations` ≤ 50 per feedback · comment `body` ≤ 5000 chars, 100 `client` comments per thread (`team` replies are not capped) · `screenshotDataUrl` ≤ 1.5 MB, JPEG/PNG/WebP only · `diagnostics` ≤ 50 console + 20 network entries · `projectName` ≤ 191 chars · `clientId` ≤ 191 chars and matches `[a-zA-Z0-9_-]+` · a record id a request names (`id`, `feedbackId`, `commentId`) ≤ 200 chars · `authorEmail` matches the same Unicode-aware pattern as the widget's identity modal (`françois@exemple.fr` is fine), so an address the modal accepts is never rejected here.
 
 ## Webhooks
 
@@ -629,7 +633,7 @@ createSitepingHandler({
 });
 ```
 
-`type` is `"slack"`, `"discord"`, or `"generic"` (default — posts the record as JSON with the author's email unredacted, so treat generic webhook targets as trusted; `clientId` is stripped like everywhere else, from its comments too, and `GenericWebhookPayload` types the body as the receiver parses it, dates as ISO strings). Each call has a 5-second timeout by default — set `timeoutMs` per webhook, a positive integer up to 2,147,483,647, the longest delay a timer holds; the factory throws on any other value. Failures never block the submission, and an optional `onError(err, feedbackId, { event, projectName })` lets you log them — `feedbackId` is `""` for a project-wide deletion; an async one is awaited, and its own failure is reported to `console.warn`. A replayed `clientId` never fires them again, and two overlapping submissions of the same `clientId` (the widget retrying a request that timed out) notify once when they reach the same server process. Across several instances only the store can tell them apart: Prisma's `@unique` on `clientId` does, and so does the unique index of the [Drizzle store](/docs/adapters/drizzle). The memory and localStorage stores, like any store built on `createCollectionStore`, deduplicate only within one store instance, and a custom store that returns the existing record on a duplicate may notify twice unless it implements `createFeedbackIfAbsent` atomically — see [Writing an adapter](/docs/adapters/writing-an-adapter#exactly-once-creation-effects).
+`type` is `"slack"`, `"discord"`, or `"generic"` (default — posts the record as JSON with the author's email unredacted, so treat generic webhook targets as trusted; like a response, it carries the documented fields only, so `clientId` is stripped, from its comments too, and so is any column of your own, and `GenericWebhookPayload` types the body as the receiver parses it, dates as ISO strings). Each call has a 5-second timeout by default — set `timeoutMs` per webhook, a positive integer up to 2,147,483,647, the longest delay a timer holds; the factory throws on any other value. Failures never block the submission, and an optional `onError(err, feedbackId, { event, projectName })` lets you log them — `feedbackId` is `""` for a project-wide deletion; an async one is awaited, and its own failure is reported to `console.warn`. A replayed `clientId` never fires them again, and two overlapping submissions of the same `clientId` (the widget retrying a request that timed out) notify once when they reach the same server process. Across several instances only the store can tell them apart: Prisma's `@unique` on `clientId` does, and so does the unique index of the [Drizzle store](/docs/adapters/drizzle). The memory and localStorage stores, like any store built on `createCollectionStore`, deduplicate only within one store instance, and a custom store that returns the existing record on a duplicate may notify twice unless it implements `createFeedbackIfAbsent` atomically — see [Writing an adapter](/docs/adapters/writing-an-adapter#exactly-once-creation-effects).
 
 Deliveries are not awaited: the widget gets its answer first. A serverless or edge runtime may freeze or cancel that work once the response is out, so hand it over with `waitUntil`:
 

@@ -45,8 +45,26 @@ describe("OpenAPI document", () => {
     const refs = refsIn(document);
     expect(refs.length).toBeGreaterThan(0);
     for (const ref of refs) {
-      const [, section, name] = /^#\/components\/(schemas|responses)\/(.+)$/.exec(ref) ?? [];
+      const [, section, name] = /^#\/components\/(schemas|responses|headers)\/(.+)$/.exec(ref) ?? [];
       expect(section && name && components[section]?.[name], ref).toBeTruthy();
+    }
+  });
+
+  it("describes the protocol header on every response the handler sends", () => {
+    type Response = { $ref?: string; headers?: Record<string, unknown> };
+    const components = document.components as { responses: Record<string, Response> };
+    const paths = document.paths as Record<string, Record<string, { responses: Record<string, Response> }>>;
+    const resolve = (response: Response) =>
+      response.$ref ? components.responses[response.$ref.split("/").at(-1) ?? ""] : response;
+    const operations = Object.values(paths["/api/siteping"] ?? {});
+    expect(operations).toHaveLength(5);
+    for (const { responses } of operations) {
+      for (const [status, response] of Object.entries(responses)) {
+        const header = resolve(response)?.headers?.["X-Siteping-Protocol"];
+        // A 429 comes from a limiter in front of the handler, which sends none.
+        if (status === "429") expect(header, status).toBeUndefined();
+        else expect(header, status).toEqual({ $ref: "#/components/headers/Protocol" });
+      }
     }
   });
 
@@ -54,6 +72,10 @@ describe("OpenAPI document", () => {
     const paths = document.paths as Record<string, { get: { parameters: Array<{ name: string }> } }>;
     const names = paths["/api/siteping"]?.get.parameters.map((parameter) => parameter.name);
     expect([...(names ?? [])].sort()).toEqual([...LIST_QUERY_KEYS].sort());
+  });
+
+  it("forbids no unknown key: the handler drops what it does not know, so a newer client is never refused", () => {
+    expect(JSON.stringify(document)).not.toContain('"additionalProperties":false');
   });
 
   it("keeps the element schemas of length-checked arrays", () => {
