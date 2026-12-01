@@ -141,6 +141,30 @@ describe("PrismaStore deleteAllFeedbacks under a collation that folds project na
     expect(deleted).toEqual([created[0]?.screenshotUrl]);
   });
 
+  it("deletes in one statement by name, as before, when the filter finds no other name", async () => {
+    for (const prisma of [fakePrisma(), fakePrisma({ mysqlCollation: true })]) {
+      const store = new PrismaStore(prisma);
+      await store.createFeedback(input("acme", "c0"));
+      await store.createFeedback(input("acme", "c1"));
+      await store.createFeedback(input("other", "c2"));
+      const deleteMany = vi.spyOn(prisma.sitepingFeedback, "deleteMany");
+
+      await store.deleteAllFeedbacks("acme");
+
+      expect(deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { projectName: "acme" } });
+      expect(await remainingNames(prisma)).toEqual(["other"]);
+    }
+  });
+
+  it("deletes by id, never by name, when the filter finds a lookalike", async () => {
+    const { prisma, store } = await seed();
+    const deleteMany = vi.spyOn(prisma.sitepingFeedback, "deleteMany");
+
+    await store.deleteAllFeedbacks("acme");
+
+    expect(deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: { in: [expect.any(String)] } } });
+  });
+
   it("deletes a lookalike only when it is the project asked for", async () => {
     const { prisma, store, deleted, created } = await seed();
 

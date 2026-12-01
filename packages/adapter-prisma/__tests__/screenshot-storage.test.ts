@@ -213,12 +213,14 @@ describe("PrismaStore — screenshot cleanup", () => {
   it("deleteAllFeedbacks deletes every stored screenshot of the project, rows first", async () => {
     const storage = storageWithDelete();
     const calls: string[] = [];
-    prisma.sitepingFeedback.findMany.mockResolvedValue([
-      { id: "fb-a", projectName: "p", screenshotUrl: "https://cdn.example.com/a.jpg" },
-      { id: "fb-b", projectName: "p", screenshotUrl: "https://cdn.example.com/b.jpg" },
-      { id: "fb-c", projectName: "p", screenshotUrl: SAMPLE_DATA_URL },
-      { id: "fb-d", projectName: "p", screenshotUrl: null },
-    ]);
+    prisma.sitepingFeedback.findMany
+      // The names the filter finds: the project's own only.
+      .mockResolvedValueOnce([{ projectName: "p" }])
+      .mockResolvedValueOnce([
+        { screenshotUrl: "https://cdn.example.com/a.jpg" },
+        { screenshotUrl: "https://cdn.example.com/b.jpg" },
+        { screenshotUrl: SAMPLE_DATA_URL },
+      ]);
     prisma.sitepingFeedback.deleteMany.mockImplementation(async () => {
       calls.push("deleteMany");
       return { count: 3 };
@@ -229,10 +231,11 @@ describe("PrismaStore — screenshot cleanup", () => {
 
     await new PrismaStore(prisma, { screenshotStorage: storage }).deleteAllFeedbacks("p");
 
-    expect(prisma.sitepingFeedback.findMany).toHaveBeenCalledWith({
-      where: { projectName: "p" },
-      select: { id: true, projectName: true, screenshotUrl: true },
+    expect(prisma.sitepingFeedback.findMany).toHaveBeenNthCalledWith(2, {
+      where: { projectName: "p", screenshotUrl: { not: null } },
+      select: { screenshotUrl: true },
     });
+    expect(prisma.sitepingFeedback.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { projectName: "p" } });
     expect(calls[0]).toBe("deleteMany");
     expect(calls.slice(1).sort()).toEqual(["https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"]);
   });
@@ -240,9 +243,9 @@ describe("PrismaStore — screenshot cleanup", () => {
   it("deleteAllFeedbacks keeps at most the concurrency limit of screenshot deletes in flight", async () => {
     const storage = storageWithDelete();
     const urls = Array.from({ length: 50 }, (_, index) => `https://cdn.example.com/${index}.jpg`);
-    prisma.sitepingFeedback.findMany.mockResolvedValue(
-      urls.map((screenshotUrl, index) => ({ id: `fb-${index}`, projectName: "p", screenshotUrl })),
-    );
+    prisma.sitepingFeedback.findMany
+      .mockResolvedValueOnce([{ projectName: "p" }])
+      .mockResolvedValueOnce(urls.map((screenshotUrl) => ({ screenshotUrl })));
     let inFlight = 0;
     let peakInFlight = 0;
     const deleted: string[] = [];
@@ -261,26 +264,32 @@ describe("PrismaStore — screenshot cleanup", () => {
     expect(deleted.sort()).toEqual([...urls].sort());
   });
 
-  it("deleteAllFeedbacks reads no screenshot URL when the storage has no delete hook", async () => {
+  it("deleteAllFeedbacks does not query screenshots when the storage has no delete hook", async () => {
     const storage: ScreenshotStorage = { upload: vi.fn() };
-    prisma.sitepingFeedback.findMany.mockResolvedValue([{ id: "fb-1", projectName: "p" }]);
+    prisma.sitepingFeedback.findMany.mockResolvedValueOnce([{ projectName: "p" }]);
     await new PrismaStore(prisma, { screenshotStorage: storage }).deleteAllFeedbacks("p");
-    expect(prisma.sitepingFeedback.findMany).toHaveBeenCalledWith({
+    // The one read is the names the filter finds.
+    expect(prisma.sitepingFeedback.findMany).toHaveBeenCalledExactlyOnceWith({
       where: { projectName: "p" },
-      select: { id: true, projectName: true },
+      select: { projectName: true },
+      distinct: ["projectName"],
     });
-    expect(prisma.sitepingFeedback.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: { in: ["fb-1"] } } });
+    expect(prisma.sitepingFeedback.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { projectName: "p" } });
   });
 
-  it("deleteAllFeedbacks deletes a large project 500 rows at a time, each chunk's screenshots after its rows", async () => {
+  it("deleteAllFeedbacks deletes the exact name's rows 500 at a time when the filter finds another name", async () => {
     const storage = storageWithDelete();
     const calls: string[] = [];
+    // A collation that folds names (MySQL's) also finds "P": rows of both come back, mixed.
     const rows = Array.from({ length: 1001 }, (_, index) => ({
       id: `fb-${index}`,
       projectName: "p",
       screenshotUrl: `https://cdn.example.com/${index}.jpg`,
     }));
-    prisma.sitepingFeedback.findMany.mockResolvedValue(rows);
+    rows.splice(250, 0, { id: "other-1", projectName: "P", screenshotUrl: "https://cdn.example.com/other-1.jpg" });
+    rows.push({ id: "other-2", projectName: "P", screenshotUrl: "https://cdn.example.com/other-2.jpg" });
+    prisma.sitepingFeedback.findMany.mockResolvedValueOnce([{ projectName: "p" }, { projectName: "P" }]);
+    prisma.sitepingFeedback.findMany.mockResolvedValueOnce(rows);
     prisma.sitepingFeedback.deleteMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) => {
       calls.push(`rows ${args.where.id.in[0]}..${args.where.id.in.at(-1)}`);
       return { count: args.where.id.in.length };

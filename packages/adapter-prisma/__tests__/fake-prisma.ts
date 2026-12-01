@@ -38,6 +38,8 @@ interface FindManyArgs {
   skip?: number;
   take?: number;
   select?: Record<string, boolean>;
+  /** Rows whose values of these fields repeat an earlier row's are dropped, compared exactly, as Prisma does in memory. */
+  distinct?: (keyof FeedbackRecord)[];
 }
 
 /** Compare two rows clause by clause, like SQL `ORDER BY a, b`; 0 on a full tie. */
@@ -234,7 +236,7 @@ export class FakeFeedbackDelegate {
     return this.read(row, include);
   }
 
-  async findMany({ where, include, orderBy, skip = 0, take, select }: FindManyArgs): Promise<unknown[]> {
+  async findMany({ where, include, orderBy, skip = 0, take, select, distinct }: FindManyArgs): Promise<unknown[]> {
     // Prisma's query engine reads `skip` as a signed 64-bit integer: it
     // rejects negatives, non-integers, `Infinity` (serialised as `null`) and
     // values past 2^63 - 1 — where JavaScript's `slice` would silently accept
@@ -249,6 +251,15 @@ export class FakeFeedbackDelegate {
       // Full ties broken by insertion order desc — the most favourable
       // reading of a real database's unspecified tie order.
       result.sort((a, b) => compareRows(a.r, b.r, clauses) || b.index - a.index);
+    }
+    if (distinct) {
+      const seen = new Set<string>();
+      result = result.filter(({ r }) => {
+        const key = JSON.stringify(distinct.map((field) => r[field]));
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
     }
     result = result.slice(skip, take === undefined ? undefined : skip + take);
     return Promise.all(result.map(({ r }) => (select ? pick(r, select) : this.read(r, include))));

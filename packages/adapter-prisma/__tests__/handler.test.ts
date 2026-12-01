@@ -663,21 +663,13 @@ describe("createSitepingHandler", () => {
     });
 
     it("deletes all feedbacks for a project", async () => {
-      prisma.sitepingFeedback.findMany.mockResolvedValueOnce([
-        { id: "fb-1", projectName: "test" },
-        { id: "fb-2", projectName: "test" },
-      ]);
       const req = new Request("http://localhost/api/siteping", {
         method: "DELETE",
         body: JSON.stringify({ projectName: "test", deleteAll: true }),
       });
       const res = await handler.DELETE(req);
       expect(res.status).toBe(200);
-      expect(prisma.sitepingFeedback.findMany).toHaveBeenCalledWith({
-        where: { projectName: "test" },
-        select: { id: true, projectName: true },
-      });
-      expect(prisma.sitepingFeedback.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["fb-1", "fb-2"] } } });
+      expect(prisma.sitepingFeedback.deleteMany).toHaveBeenCalledWith({ where: { projectName: "test" } });
     });
 
     it("returns 400 for invalid JSON", async () => {
