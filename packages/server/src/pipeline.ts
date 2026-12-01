@@ -9,6 +9,7 @@ import type { AccessGate, AccessOutcome } from "./access.js";
 import { DRY_RUN_CONCURRENCY, ERROR_MESSAGES } from "./constants.js";
 import { buildCorsHeaders, type CorsHeaders, withCors } from "./cors.js";
 import { csrfRefusal } from "./csrf.js";
+import { type CommentFields, commentFields, type FeedbackFields, feedbackFields } from "./fields.js";
 import type {
   SitepingAuthorizationContext,
   SitepingHandlerBaseOptions,
@@ -48,30 +49,36 @@ interface PipelineDependencies<Principal> {
 }
 
 /** A comment as it goes on the wire — the requester's permissions always present. */
-export type WireComment = Omit<CommentRecord, "clientId"> & { permissions: CommentPermissions };
+export type WireComment = CommentFields & { permissions: CommentPermissions };
 
 /** A feedback as it goes on the wire — its thread and the requester's permissions always present. */
-export type WireFeedback = Omit<FeedbackRecord, "clientId" | "comments"> & {
+export type WireFeedback = Omit<FeedbackFields, "comments"> & {
   comments: WireComment[];
   permissions: FeedbackPermissions;
 };
 
+/** `fields` with `authorEmail` blanked, unless the requester may read it. */
+function redactEmail<Fields extends { authorEmail: string }>(fields: Fields, includeEmail: boolean): Fields {
+  return includeEmail ? fields : { ...fields, authorEmail: "" };
+}
+
 /**
- * Serialize a comment for the HTTP wire — `clientId` stripped and
- * `authorEmail` blanked on the same terms as a feedback's (see below).
+ * Serialize a comment for the HTTP wire: its documented fields (see
+ * `fields.ts`), `authorEmail` blanked on the same terms as a feedback's.
  */
-function toWireComment(comment: CommentRecord, includeEmail: boolean): Omit<WireComment, "permissions"> {
-  const { clientId: _clientId, ...wire } = comment;
-  return includeEmail ? wire : { ...wire, authorEmail: "" };
+function toWireComment(comment: CommentRecord, includeEmail: boolean): CommentFields {
+  return redactEmail(commentFields(comment), includeEmail);
 }
 
 /**
  * Serialize a feedback record for the HTTP wire (edge DTO — stores return raw
  * records, redaction happens here).
  *
- * `clientId` is always stripped: it is a browser-local dedup secret, and the
- * POST dedup path returns the full existing record for whoever presents it —
- * exposing it via responses would turn that into a record-theft oracle.
+ * Only the documented fields go out (see `fields.ts`), on the record, its
+ * annotations and its comments. Never `clientId`: it is a browser-local
+ * dedup secret, and the POST dedup path returns the full existing record
+ * for whoever presents it, so exposing it would turn that into a
+ * record-theft oracle. Nor a column a store returns beyond the protocol.
  * `authorEmail` is PII: blanked unless the requester may read it — on the
  * feedback per `includeEmail`, on its comments per `includeCommentEmails`.
  * A store without comments leaves the thread out: it goes out as `[]`.
@@ -81,12 +88,11 @@ function toWireFeedback(
   feedback: FeedbackRecord,
   includeEmail: boolean,
   includeCommentEmails: boolean,
-): Omit<WireFeedback, "permissions" | "comments"> & { comments: Omit<WireComment, "permissions">[] } {
-  const { clientId: _clientId, comments, ...wire } = feedback;
+): Omit<WireFeedback, "permissions" | "comments"> & { comments: CommentFields[] } {
+  const { comments = [], ...wire } = feedbackFields(feedback);
   return {
-    ...wire,
-    ...(includeEmail ? {} : { authorEmail: "" }),
-    comments: (comments ?? []).map((comment) => toWireComment(comment, includeCommentEmails)),
+    ...redactEmail(wire, includeEmail),
+    comments: comments.map((comment) => redactEmail(comment, includeCommentEmails)),
   };
 }
 
