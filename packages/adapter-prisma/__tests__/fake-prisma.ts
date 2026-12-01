@@ -9,7 +9,8 @@ import type { SitepingPrismaClient } from "../src/index.js";
  * (case-sensitive, like Postgres `LIKE`), `{ in }` and `{ not }` filters,
  * `orderBy` (one clause or a list), `skip`/`take`, `select`, the comment
  * relation (read only when `include`d, deleted with its feedback like
- * `onDelete: Cascade`), Prisma's rejection of a `skip` outside a signed
+ * `onDelete: Cascade`), relations read in reverse insertion order unless the
+ * `include` orders them, Prisma's rejection of a `skip` outside a signed
  * 64-bit integer, and PostgreSQL's refusal of text it cannot store. Ids are zero-padded so they sort in creation order, like
  * the roughly time-ordered cuids the schema defaults to. Lets the published
  * conformance suite run against `PrismaStore` without a database.
@@ -28,7 +29,22 @@ type OrderBy = Partial<Record<"createdAt" | "id", "asc" | "desc">>;
 
 /** What a feedback read asks for besides its own columns. */
 interface Include {
+  annotations?: true | { orderBy?: OrderBy | OrderBy[] };
   comments?: { orderBy?: OrderBy | OrderBy[] };
+}
+
+/**
+ * A relation as a read returns it: in the order the `include` asks for, or in
+ * reverse insertion order without one, since a real database guarantees no
+ * order either and a read that forgets its `orderBy` must fail here too.
+ */
+function ordered<Row extends Record<keyof OrderBy, unknown>>(
+  rows: Row[],
+  orderBy: OrderBy | OrderBy[] | undefined,
+): Row[] {
+  if (!orderBy) return [...rows].reverse();
+  const clauses = Array.isArray(orderBy) ? orderBy : [orderBy];
+  return [...rows].sort((a, b) => compareRows(a, b, clauses));
 }
 
 interface FindManyArgs {
@@ -173,7 +189,9 @@ export class FakeFeedbackDelegate {
 
   /** The row as Prisma returns it: the thread only when `include`d, like any relation. */
   private async read(row: FeedbackRecord, include: Include | undefined): Promise<FeedbackRecord> {
-    const { comments: _, ...record } = structuredClone(row);
+    const { comments: _, ...stored } = structuredClone(row);
+    const annotationOrder = typeof include?.annotations === "object" ? include.annotations.orderBy : undefined;
+    const record = { ...stored, annotations: ordered(stored.annotations, annotationOrder) };
     if (!include?.comments || !this.comments) return record;
     const orderBy = include.comments.orderBy;
     return {

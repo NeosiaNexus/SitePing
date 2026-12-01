@@ -1,4 +1,15 @@
-import { MAX_COMMENTS_PER_FEEDBACK } from "@siteping/core";
+import { MAX_COMMENTS_PER_FEEDBACK, SITEPING_PROTOCOL_VERSION } from "@siteping/core";
+
+/**
+ * Names `SITEPING_PROTOCOL_VERSION` on every response of the handler: errors
+ * and preflights too, so a client learns what the server speaks even where
+ * it may not list (a widget without the `apiKey` gets a 401 on GET). A 1.x
+ * client reads it before relying on what a later version added.
+ */
+export const PROTOCOL_HEADER = "X-Siteping-Protocol";
+
+/** The value of {@link PROTOCOL_HEADER}. */
+export const PROTOCOL_HEADER_VALUE = String(SITEPING_PROTOCOL_VERSION);
 
 /** Most annotations accepted on one feedback (the create schema enforces it too). */
 export const MAX_ANNOTATIONS_PER_FEEDBACK = 50;

@@ -906,6 +906,52 @@ describe("webhook events — payloads", () => {
     expect(body).toEqual(expected);
   });
 
+  it("sends the documented fields only, whatever columns of its own the store returns", () => {
+    // A column an operator added to a SitePing table, or a key a custom store keeps.
+    const ownColumn = { internalNote: "operator-only-note" };
+    const { projectName: _projectName, ...storedComment } = COMMENT;
+    const annotation = {
+      id: "an-1",
+      feedbackId: FEEDBACK.id,
+      cssSelector: "main > button",
+      xpath: "/html/body/main/button",
+      textSnippet: "Pay",
+      elementTag: "BUTTON",
+      elementId: null,
+      textPrefix: "",
+      textSuffix: "",
+      fingerprint: "1:0:abc",
+      neighborText: "",
+      anchorKey: null,
+      xPct: 0.1,
+      yPct: 0.2,
+      wPct: 0.3,
+      hPct: 0.4,
+      scrollX: 0,
+      scrollY: 0,
+      viewportW: 1280,
+      viewportH: 800,
+      devicePixelRatio: 1,
+      createdAt: new Date("2026-05-14T10:00:00Z"),
+    };
+    const feedback: FeedbackRecord = {
+      ...FEEDBACK,
+      ...ownColumn,
+      annotations: [{ ...annotation, ...ownColumn }],
+      comments: [{ ...storedComment, ...ownColumn }],
+    };
+
+    const bodies = [
+      buildDeliveryPayload("generic", { event: "feedback.created", feedback }),
+      buildDeliveryPayload("generic", { event: "feedback.status_changed", feedback }),
+      buildDeliveryPayload("generic", { event: "comment.created", comment: { ...COMMENT, ...ownColumn } }),
+    ];
+
+    for (const body of bodies) expect(JSON.stringify(body)).not.toContain(ownColumn.internalNote);
+    const { clientId: _clientId, ...sentComment } = storedComment;
+    expect(bodies[0]).toMatchObject({ annotations: [annotation], comments: [sentComment] });
+  });
+
   it("escapes a reply's text in Slack and Discord like a feedback's", () => {
     const slack = JSON.stringify(buildDeliveryPayload("slack", { event: "comment.created", comment: COMMENT }));
     expect(slack).toContain("&lt;!channel&gt;");

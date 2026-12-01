@@ -83,6 +83,54 @@ describe("PrismaStore — ordering", () => {
   });
 });
 
+describe("PrismaStore annotation order", () => {
+  it("returns a feedback's annotations in submission order from every read", async () => {
+    // `annotations[0]` is the primary anchor (dashboard evidence card, widget
+    // detail), and SQL returns a relation's rows in no particular order.
+    const store = new PrismaStore(fakePrisma());
+    const annotation = (cssSelector: string) => ({
+      cssSelector,
+      xpath: "/html/body",
+      textSnippet: "",
+      elementTag: "DIV",
+      textPrefix: "",
+      textSuffix: "",
+      fingerprint: "0:0:0",
+      neighborText: "",
+      xPct: 0,
+      yPct: 0,
+      wPct: 1,
+      hPct: 1,
+      scrollX: 0,
+      scrollY: 0,
+      viewportW: 1280,
+      viewportH: 800,
+      devicePixelRatio: 1,
+    });
+    const submitted = ["#first", "#second", "#third"];
+    const created = await store.createFeedback({
+      projectName: "p",
+      type: "bug",
+      message: "m",
+      status: "open",
+      url: "/",
+      viewport: "1x1",
+      userAgent: "ua",
+      authorName: "a",
+      authorEmail: "a@example.com",
+      clientId: "c1",
+      annotations: submitted.map(annotation),
+    });
+    const selectors = (record: { annotations: { cssSelector: string }[] } | null | undefined) =>
+      record?.annotations.map((a) => a.cssSelector);
+
+    expect(selectors(created)).toEqual(submitted);
+    expect(selectors(await store.findByClientId("c1"))).toEqual(submitted);
+    expect(selectors((await store.getFeedbacks({ projectName: "p" })).feedbacks[0])).toEqual(submitted);
+    expect(selectors(await store.updateFeedback(created.id, { status: "open", resolvedAt: null }))).toEqual(submitted);
+  });
+});
+
 describe("PrismaStore — verifyProjectOwnership", () => {
   it("reads only projectName, never the whole row (inline screenshot, diagnostics)", async () => {
     const prisma = spyDelegate();

@@ -68,6 +68,7 @@
       "!**/bun.lock",
       "!**/e2e/server.mjs",
       "!packages/server/openapi.json",
+      "!api/database-schema.json",
       "!examples"
     ]
   },

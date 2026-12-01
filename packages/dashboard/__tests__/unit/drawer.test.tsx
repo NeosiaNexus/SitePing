@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { FeedbackPermissions } from "@siteping/core";
+import type { FeedbackPermissions, FeedbackStatus, FeedbackType } from "@siteping/core";
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Drawer } from "../../src/components/drawer.js";
@@ -121,6 +121,40 @@ describe("Drawer — permissions", () => {
     expect(renderDrawer({}, { canDelete: false }).container.querySelector(".spd-danger-zone")).toBeNull();
     cleanup();
     expect(renderDrawer({}).container.querySelector(".spd-danger-zone")).not.toBeNull();
+  });
+});
+
+describe("Drawer with a status or type outside the closed sets", () => {
+  const unknown = { status: "triage" as string as FeedbackStatus, type: "feature" as string as FeedbackType };
+
+  it("renders them raw with the plain ring in the status menu", () => {
+    const { container } = renderDrawer(unknown);
+    const trigger = container.querySelector('.spd-drawer-head button[aria-haspopup="listbox"]');
+    expect(trigger?.getAttribute("data-status")).toBe("triage");
+    expect(trigger?.textContent).toBe("triage");
+    expect(trigger?.querySelector("svg circle")).not.toBeNull();
+    expect(container.querySelector(".spd-drawer-type")?.textContent).toBe("feature");
+  });
+
+  it("renders them raw with the plain ring when the status may not change", () => {
+    const { container } = renderDrawer(unknown, { canChangeStatus: false });
+    const status = container.querySelector(".spd-drawer-head .spd-status-menu-trigger");
+    expect(status?.tagName).toBe("SPAN");
+    expect(status?.textContent).toBe("triage");
+    expect(status?.querySelector("svg circle")).not.toBeNull();
+  });
+
+  it("opens the status menu on the four known statuses, none of them selected", () => {
+    const { container } = renderDrawer(unknown);
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')?.click());
+    const options = [...container.querySelectorAll('.spd-status-menu-pop [role="option"]')];
+    expect(options.map((option) => option.getAttribute("data-status"))).toEqual([
+      "open",
+      "in_progress",
+      "resolved",
+      "wont_fix",
+    ]);
+    expect(options.some((option) => option.getAttribute("aria-selected") === "true")).toBe(false);
   });
 });
 

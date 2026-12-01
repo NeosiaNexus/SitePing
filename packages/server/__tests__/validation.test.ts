@@ -1,7 +1,10 @@
 import { ANCHOR_ELEMENT_ID_MAX, ANCHOR_ELEMENT_TAG_MAX, IDENTITY_FIELD_MAX_LENGTH } from "@siteping/core";
 import { describe, expect, it } from "vitest";
 import {
+  commentCreateSchema,
+  commentDeleteSchema,
   feedbackCreateSchema,
+  feedbackDeleteSchema,
   feedbackPatchSchema,
   formatValidationErrors,
   getQuerySchema,
@@ -281,12 +284,14 @@ describe("feedbackCreateSchema", () => {
       expect(result.success).toBe(false);
     });
 
-    it("rejects unknown keys (strict — persisted verbatim to a JSON column)", () => {
+    it("drops an unknown key, like every other object of the payload, so none reaches the JSON column", () => {
+      // A later widget may send one: the feedback must not be refused for it.
       const result = feedbackCreateSchema.safeParse({
         ...validPayload,
-        screenshotRegion: { ...validRegion, injected: "junk" },
+        screenshotRegion: { ...validRegion, rotation: 90 },
       });
-      expect(result.success).toBe(false);
+      expect(result.success).toBe(true);
+      expect(result.data?.screenshotRegion).toEqual(validRegion);
     });
 
     it("rejects non-object values", () => {
@@ -405,6 +410,31 @@ describe("feedbackPatchSchema", () => {
   it("rejects missing id", () => {
     const result = feedbackPatchSchema.safeParse({ status: "resolved" });
     expect(result.success).toBe(false);
+  });
+});
+
+describe("record ids a request names", () => {
+  // Store-generated: a cuid (25 characters), a UUID (36), at most a MySQL VARCHAR(191).
+  const id = (length: number) => "c".repeat(length);
+  const projectName = "test-project";
+  const reply = { body: "Still broken", authorName: "Bob", authorEmail: "bob@example.com", clientId: "reply-1" };
+  const cases: Array<[string, (value: string) => { success: boolean }]> = [
+    ["PATCH id", (value) => feedbackPatchSchema.safeParse({ id: value, projectName, status: "resolved" })],
+    ["DELETE id", (value) => feedbackDeleteSchema.safeParse({ id: value, projectName })],
+    ["comment POST feedbackId", (value) => commentCreateSchema.safeParse({ ...reply, projectName, feedbackId: value })],
+    [
+      "comment DELETE feedbackId",
+      (value) => commentDeleteSchema.safeParse({ projectName, feedbackId: value, commentId: "cm-1" }),
+    ],
+    [
+      "comment DELETE commentId",
+      (value) => commentDeleteSchema.safeParse({ projectName, feedbackId: "fb-1", commentId: value }),
+    ],
+  ];
+
+  it.each(cases)("bounds the %s at 200 characters", (_name, parse) => {
+    expect(parse(id(200)).success).toBe(true);
+    expect(parse(id(201)).success).toBe(false);
   });
 });
 

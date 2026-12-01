@@ -77,12 +77,13 @@ describe("PrismaStore — comment capability", () => {
     await new PrismaStore(current).getFeedbacks({ projectName: "p" });
     await new PrismaStore(beforeThreads).getFeedbacks({ projectName: "p" });
 
+    const oldestFirst = { orderBy: [{ createdAt: "asc" }, { id: "asc" }] };
     expect(currentRead.mock.calls[0]?.[0]).toHaveProperty("include", {
-      annotations: true,
-      comments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+      annotations: oldestFirst,
+      comments: oldestFirst,
     });
     // An unknown relation in `include` is a PrismaClientValidationError on every read.
-    expect(legacyRead.mock.calls[0]?.[0]).toHaveProperty("include", { annotations: true });
+    expect(legacyRead.mock.calls[0]?.[0]).toHaveProperty("include", { annotations: oldestFirst });
   });
 });
 
