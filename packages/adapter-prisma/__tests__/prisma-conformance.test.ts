@@ -27,8 +27,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaLibSql } from "@prisma/adapter-libsql";
+import { StoreValueTooLongError } from "@siteping/core";
 import { testSitepingStore } from "@siteping/core/testing";
-import { afterAll, describe } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { syncPrismaModels } from "../../cli/src/generators/prisma.js";
 import { type PrismaModelDelegate, PrismaStore, type SitepingPrismaClient } from "../src/index.js";
 
@@ -130,5 +131,39 @@ describe(`PrismaStore on ${provider}, Prisma ${prismaMajor}`, () => {
       return new PrismaStore(prisma, { caseInsensitiveSearch });
     },
     { caseInsensitiveSearch },
+  );
+
+  // A btree index entry holds 2704 bytes at most. 1000 CJK characters take
+  // 3000 in UTF-8, past the `(projectName, url)` index, while the HTTP cap
+  // (2000 characters) accepts them. Characters that repeat would compress.
+  it.runIf(provider === "postgresql")(
+    "refuses a URL past the index row size limit as too long, and stores nothing",
+    async () => {
+      await prisma.sitepingFeedback.deleteMany({ where: {} });
+      const store = new PrismaStore(prisma, { caseInsensitiveSearch });
+      let seed = 1;
+      const path = Array.from({ length: 1000 }, () => {
+        seed = (seed * 1103515245 + 12345) % 2 ** 31;
+        return String.fromCharCode(0x4e00 + (seed % 20000));
+      }).join("");
+      const error = await store
+        .createFeedback({
+          projectName: "limits",
+          type: "bug",
+          message: "m",
+          status: "open",
+          url: `https://example.com/${path}`,
+          viewport: "1x1",
+          userAgent: "ua",
+          authorName: "a",
+          authorEmail: "a@example.com",
+          clientId: "index-row-size",
+          annotations: [],
+        })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(StoreValueTooLongError);
+      expect(await prisma.sitepingFeedback.count({ where: {} })).toBe(0);
+    },
   );
 });
