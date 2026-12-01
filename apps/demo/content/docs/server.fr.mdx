@@ -604,6 +604,8 @@ import spec from "@siteping/server/openapi.json" with { type: "json" };
 
 Chaque réponse de liste porte `protocol`, la version du protocole que parle le serveur (`SITEPING_PROTOCOL_VERSION`, exporté par `@siteping/server` : `1`). Elle augmente à chaque ajout sur lequel un client peut s'appuyer : un client vérifie `protocol >= N` avant d'utiliser ce que la version N a ajouté, au lieu de sonder les champs. Les serveurs qui la précèdent n'en envoient pas : lisez-le comme `0`.
 
+Chaque réponse nomme aussi cette version dans un en-tête `X-Siteping-Protocol`, erreurs et préflights compris, et l'expose aux origines de `allowedOrigins` (`Access-Control-Expose-Headers`). Il atteint un client qui ne peut pas lister : un widget sans l'`apiKey` reçoit son `401` sur `GET` avec l'en-tête, et `OPTIONS` ne demande aucun identifiant. Un serveur ignore ce qu'il ne connaît pas (voir plus bas) : un client 1.x lit donc l'en-tête avant de s'appuyer sur un filtre ou un champ qu'une version ultérieure a ajouté, plutôt que d'en envoyer un qu'un serveur plus ancien écarterait sans rien dire. Un serveur sans l'en-tête le précède : rabattez-vous alors sur le `protocol` d'une liste.
+
 Ce que la 1.x garde stable :
 
 - **Un endpoint, aiguillé par la méthode et le corps.** Un corps de `POST` avec un `feedbackId` poste un commentaire, tout autre crée un feedback ; un corps de `DELETE` avec un `commentId` supprime un commentaire, tout autre supprime du feedback. La charge utile d'une ressource ne porte jamais la clé de l'autre.

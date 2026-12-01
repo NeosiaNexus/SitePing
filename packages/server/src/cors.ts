@@ -1,3 +1,5 @@
+import { PROTOCOL_HEADER, PROTOCOL_HEADER_VALUE } from "./constants.js";
+
 export type CorsHeaders = Readonly<Record<string, string>>;
 
 /** Request headers every allowlisted origin may send (preflights can add more). */
@@ -26,6 +28,8 @@ export function buildCorsHeaders(request: Request, allowedOrigins: ReadonlyArray
     "Access-Control-Allow-Headers": DEFAULT_ALLOWED_HEADERS.join(", "),
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Max-Age": "86400",
+    // A cross-origin script reads no other response header without it.
+    "Access-Control-Expose-Headers": PROTOCOL_HEADER,
     Vary: "Origin",
   };
 }
@@ -62,7 +66,9 @@ function preflightAllowedHeaders(request: Request): string {
 /**
  * Answer a CORS preflight. Configure `allowedOrigins` to restrict which
  * domains can make cross-origin requests to the API: without it, no CORS
- * headers are emitted and browsers block widget requests.
+ * headers are emitted and browsers block widget requests. Like every
+ * response, it names the protocol version: `OPTIONS` is always public, so
+ * any client can ask for it without credentials.
  */
 export function preflightResponse(request: Request, allowedOrigins: ReadonlyArray<string> | undefined): Response {
   const corsHeaders = buildCorsHeaders(request, allowedOrigins);
@@ -74,5 +80,5 @@ export function preflightResponse(request: Request, allowedOrigins: ReadonlyArra
         Vary: "Origin, Access-Control-Request-Headers",
       }
     : corsHeaders;
-  return new Response(null, { status: 204, headers });
+  return new Response(null, { status: 204, headers: { ...headers, [PROTOCOL_HEADER]: PROTOCOL_HEADER_VALUE } });
 }

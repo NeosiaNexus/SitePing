@@ -604,6 +604,8 @@ import spec from "@siteping/server/openapi.json" with { type: "json" };
 
 Every list response carries `protocol`, the version of the protocol the server speaks (`SITEPING_PROTOCOL_VERSION`, exported by `@siteping/server`: `1`). It rises with each addition a client may rely on, so a client checks `protocol >= N` before using what version N added, rather than probing for fields. Servers that predate it send none: read that as `0`.
 
+Every response also names that version in an `X-Siteping-Protocol` header, errors and preflights included, and exposes it to the origins in `allowedOrigins` (`Access-Control-Expose-Headers`). It reaches a client that cannot list: a widget without the `apiKey` gets its `401` on `GET` with the header, and `OPTIONS` asks for no credentials. A server ignores what it does not know (see below), so a 1.x client reads the header before relying on a filter or a field a later version added, rather than send one an older server would drop without a word. A server without the header predates it: fall back to a list's `protocol`.
+
 What 1.x keeps stable:
 
 - **One endpoint, routed by method and body.** A `POST` body with a `feedbackId` posts a comment, any other creates a feedback; a `DELETE` body with a `commentId` deletes a comment, any other deletes feedback. A payload of one resource never carries the other's key.

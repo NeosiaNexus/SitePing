@@ -6,7 +6,7 @@ import type {
   SitepingLogger,
 } from "@siteping/core";
 import type { AccessGate, AccessOutcome } from "./access.js";
-import { DRY_RUN_CONCURRENCY, ERROR_MESSAGES } from "./constants.js";
+import { DRY_RUN_CONCURRENCY, ERROR_MESSAGES, PROTOCOL_HEADER, PROTOCOL_HEADER_VALUE } from "./constants.js";
 import { buildCorsHeaders, type CorsHeaders, withCors } from "./cors.js";
 import { csrfRefusal } from "./csrf.js";
 import { type CommentFields, commentFields, type FeedbackFields, feedbackFields } from "./fields.js";
@@ -163,8 +163,12 @@ export function createPipeline<Principal>({
   presentFeedback,
   maxBodyBytes,
 }: PipelineDependencies<Principal>) {
-  const json = (scope: Pick<Scope<Principal>, "corsHeaders">, body: unknown, init?: ResponseInit): Response =>
-    withCors(Response.json(body, init), scope.corsHeaders);
+  /** Every response but the preflight's: CORS headers, and the protocol version whatever the status. */
+  const json = (scope: Pick<Scope<Principal>, "corsHeaders">, body: unknown, init?: ResponseInit): Response => {
+    const response = withCors(Response.json(body, init), scope.corsHeaders);
+    response.headers.set(PROTOCOL_HEADER, PROTOCOL_HEADER_VALUE);
+    return response;
+  };
 
   const error = (scope: Pick<Scope<Principal>, "corsHeaders">, status: number, message: string): Response =>
     json(scope, { error: message }, { status });
