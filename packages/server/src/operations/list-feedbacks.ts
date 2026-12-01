@@ -60,8 +60,9 @@ export function listFeedbacksOperation<Principal>({ store, pipeline }: ListFeedb
       return pipeline.json(
         scope,
         {
-          ...page,
+          // The page's two documented keys, not whatever else a store returns with them.
           feedbacks,
+          total: page.total,
           // Lets clients rely on what a protocol version added instead of probing for fields.
           protocol: SITEPING_PROTOCOL_VERSION,
           // Lets clients hide their comment composer, and delete buttons, up front instead of meeting a 501.

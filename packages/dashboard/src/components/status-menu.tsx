@@ -3,7 +3,7 @@ import { FEEDBACK_STATUSES } from "@siteping/core";
 import type { ReactElement, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { getStatusLabel } from "../i18n/index.js";
-import { STATUS_ICONS, useInboxUi } from "./context.js";
+import { STATUS_ICONS, statusIcon, useInboxUi } from "./context.js";
 import { ChevronDownIcon } from "./icons.js";
 
 interface StatusMenuProps {
@@ -103,7 +103,7 @@ export function StatusMenu({ status, onSelect }: StatusMenuProps): ReactElement 
     }
   };
 
-  const CurrentIcon = STATUS_ICONS[status];
+  const CurrentIcon = statusIcon(status);
   const activeStatus = FEEDBACK_STATUSES[activeIndex] ?? "open";
 
   return (
