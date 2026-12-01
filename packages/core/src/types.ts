@@ -1465,11 +1465,11 @@ export type CommentResponse = Prettify<
 /**
  * Version of the HTTP protocol `@siteping/server` speaks, sent as `protocol`
  * on every list response, and in the `X-Siteping-Protocol` header of every
- * response, errors and preflights included. It rises with each addition a client may rely on —
- * a route, a field, a status — so a client checks `protocol >= N` before
- * using what protocol N added, instead of probing for fields. A server that
- * predates it sends none: read that as 0. The OpenAPI document shipped as
- * `@siteping/server/openapi.json` describes this version.
+ * response, errors and preflights included. It rises with each addition a
+ * client may rely on — a route, a field, a status — so a client checks
+ * `protocol >= N` before using what protocol N added, instead of probing for
+ * fields. A server that predates it sends none: read that as 0. The OpenAPI
+ * document shipped as `@siteping/server/openapi.json` describes this version.
  */
 export const SITEPING_PROTOCOL_VERSION = 1;
 
