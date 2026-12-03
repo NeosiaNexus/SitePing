@@ -22,6 +22,7 @@ import { PROJECT_DELETE_CHUNK_SIZE } from "../src/constants/deletes.js";
 import { DEFAULT_SITEPING_TABLE_NAMES, type SitepingTableNames } from "../src/constants/table-names.js";
 import { createLibSQLSitepingStore, createSitepingSqliteTables } from "../src/libsql/index.js";
 import { createPgSitepingStore, createSitepingPgTables } from "../src/pg/index.js";
+import { uploadedAttachmentUrls } from "../src/shared/deletes.js";
 import type { DrizzleStore, DrizzleStoreOptions } from "../src/shared/store.js";
 import { createLibSQLTestDatabase, createPgTestDatabase, type DriverCallInterceptor } from "./databases.js";
 
@@ -1773,6 +1774,7 @@ for (const dialect of dialects) {
         expect(await writer.addComment(fb.id, commentInput())).not.toHaveProperty("attachments");
         expect(await writer.addComment(fb.id, commentInput({ attachments: [] }))).not.toHaveProperty("attachments");
         expect(await database.countCommentsWithSqlNullAttachments()).toBe(2);
+        expect(uploadedAttachmentUrls(["{invalid", null])).toEqual([]);
 
         const fbCap = await writer.createFeedback(feedbackInput());
         for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK - 1; i++) await writer.addComment(fbCap.id, pictured());

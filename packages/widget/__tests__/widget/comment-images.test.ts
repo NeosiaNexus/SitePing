@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  browserImageCodec,
   CommentImageError,
   encodeCommentImage,
   type ImageCodec,
@@ -53,10 +54,62 @@ describe("encodeCommentImage & imageFilesOf", () => {
 
     const bad: ImageCodec = { decode: () => Promise.reject(new Error("bad")), encode: () => "" };
     await expect(encodeCommentImage(file("image/png"), bad)).rejects.toMatchObject({ reason: "decode" });
+    await expect(encodeCommentImage(file("image/png"), fakeCodec(0, 10, 1).codec)).rejects.toMatchObject({
+      reason: "decode",
+    });
+    const wrongPrefix: ImageCodec = {
+      decode: async () => ({ width: 10, height: 10, close: () => {} }),
+      encode: () => "data:text/plain;base64,AA==",
+    };
+    await expect(encodeCommentImage(file("image/jpeg"), wrongPrefix)).rejects.toMatchObject({ reason: "decode" });
 
     const huge = fakeCodec(1000, 1000, 50);
     await expect(encodeCommentImage(file("image/jpeg"), huge.codec)).rejects.toMatchObject({ reason: "size" });
     expect(huge.close).toHaveBeenCalled();
+  });
+
+  it("decodes and encodes through browserImageCodec (ImageBitmap, Image fallback, canvas JPEG/PNG, and missing 2d context)", async () => {
+    const close = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 20, height: 10, close })),
+    );
+    const bmp = await browserImageCodec.decode(file("image/png"));
+    expect([bmp.width, bmp.height]).toEqual([20, 10]);
+    bmp.close();
+    expect(close).toHaveBeenCalled();
+
+    vi.stubGlobal("createImageBitmap", undefined);
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:1");
+    vi.stubGlobal(
+      "Image",
+      class {
+        src = "";
+        naturalWidth = 30;
+        naturalHeight = 15;
+        decode = vi.fn(async () => {});
+      },
+    );
+    const fallback = await browserImageCodec.decode(file("image/png"));
+    expect([fallback.width, fallback.height]).toEqual([30, 15]);
+    fallback.close();
+    expect(revoke).toHaveBeenCalledWith("blob:1");
+
+    const ctx = { fillStyle: "", fillRect: vi.fn(), drawImage: vi.fn() };
+    const toDataURL = vi.fn((type: string) => `data:${type};base64,AA==`);
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => ({ width: 0, height: 0, getContext: () => ctx, toDataURL })),
+    });
+    expect(browserImageCodec.encode(fallback, 30, 15, "image/jpeg", 0.85)).toBe("data:image/jpeg;base64,AA==");
+    expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 30, 15);
+    expect(browserImageCodec.encode(fallback, 30, 15, "image/png")).toBe("data:image/png;base64,AA==");
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+
+    vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, getContext: () => null }) });
+    expect(() => browserImageCodec.encode(fallback, 10, 10, "image/png")).toThrow(CommentImageError);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("extracts image files from DataTransfer files or items", () => {

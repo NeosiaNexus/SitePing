@@ -436,4 +436,86 @@ describe("buildThread — images", () => {
     expect(fullImgs.pending()).toHaveLength(0);
     expect(fullImgs.error()?.textContent).toBe(t("comments.imagesFull"));
   });
+
+  it("covers attach click, dragover/drop, encoding-in-flight, full-draft room check, and non-CommentImageError fallback", async () => {
+    const m = attachMount();
+    const picker = m.root!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const clickSpy = vi.spyOn(picker, "click");
+    m.attach()!.click();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const dragNoFiles = new Event("dragover", { cancelable: true }) as DragEvent;
+    Object.defineProperty(dragNoFiles, "dataTransfer", { value: { types: ["text/plain"], dropEffect: "" } });
+    m.root!.dispatchEvent(dragNoFiles);
+    expect(dragNoFiles.defaultPrevented).toBe(false);
+
+    const drag = new Event("dragover", { cancelable: true }) as DragEvent;
+    Object.defineProperty(drag, "dataTransfer", { value: { types: ["Files"], dropEffect: "" } });
+    m.root!.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
+    expect(drag.dataTransfer!.dropEffect).toBe("copy");
+
+    const dropNoFiles = new Event("drop", { cancelable: true }) as DragEvent;
+    Object.defineProperty(dropNoFiles, "dataTransfer", { value: { types: ["text/plain"], files: [], items: [] } });
+    m.root!.dispatchEvent(dropNoFiles);
+    expect(dropNoFiles.defaultPrevented).toBe(false);
+
+    const dropImg = new Event("drop", { cancelable: true }) as DragEvent;
+    Object.defineProperty(dropImg, "dataTransfer", { value: { types: ["Files"], files: [img("dropped")], items: [] } });
+    m.root!.dispatchEvent(dropImg);
+    await flush();
+    await flush();
+    expect(m.pending().map((i) => i.src)).toEqual(["data:image/png;base64,dropped"]);
+
+    await m.pick(img("2"), img("3"), img("4"));
+    m.attach()!.click();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    await m.pick(img("5"));
+    expect(m.error()?.textContent).toBe("A reply holds at most 4 images.");
+
+    let release!: () => void;
+    const slowCodec = {
+      decode: () => new Promise<never>(() => {}),
+      encode: () => {
+        throw new Error("boom");
+      },
+    };
+    const busy = mount(makeFeedback([]), {
+      canAttach: true,
+      codec: {
+        decode: () =>
+          new Promise((resolve) => {
+            release = () => resolve({ width: 10, height: 10, close: () => {} });
+          }),
+        encode: slowCodec.encode,
+      } as never,
+    });
+    const busyPicker = busy.root!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(busyPicker, "files", { value: [img("slow")], configurable: true });
+    busyPicker.dispatchEvent(new Event("change"));
+    busy.input()!.value = "Hi";
+    busy.send()!.click();
+    expect(busy.post).not.toHaveBeenCalled();
+    expect(busy.root!.querySelector('[role="status"]')?.textContent).toBe(t("comments.imagePreparing"));
+    release();
+    await flush();
+    await flush();
+    expect(busy.error()?.textContent).toBe(t("comments.imageError.decode"));
+
+    let resolvePost!: (v: null) => void;
+    m.post.mockReturnValue(
+      new Promise((r) => {
+        resolvePost = r;
+      }),
+    );
+    m.input()!.value = "Hold";
+    m.send()!.click();
+    m.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    m.root!.dispatchEvent(dropImg);
+    expect(m.pending()).toHaveLength(4);
+    resolvePost(null);
+    await flush();
+    for (let i = 0; i < 4; i++) m.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    expect(document.activeElement).toBe(m.attach());
+  });
 });
