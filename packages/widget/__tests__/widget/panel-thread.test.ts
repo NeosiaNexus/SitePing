@@ -490,6 +490,38 @@ describe("buildThread — images", () => {
     expect(pending()).toHaveLength(0);
   });
 
+  it("attaches a copied image file or a browser's copied image, whose text is only its name or address", async () => {
+    const { input, pending } = attachMount();
+    for (const text of ["Screenshot 2026-12-03 at 10.24.png", "https://example.com/photo.jpg"]) {
+      const copied = new Event("paste", { cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(copied, "clipboardData", {
+        value: { files: [image(text)], items: [], getData: () => text },
+      });
+      input()!.dispatchEvent(copied);
+      expect(copied.defaultPrevented).toBe(true);
+    }
+    await flush();
+    await flush();
+
+    expect(pending()).toHaveLength(2);
+  });
+
+  it("keeps the focus on a remove button when a send fails", async () => {
+    const { pick, input, send, post, root } = attachMount();
+    post.mockRejectedValue(new Error("offline"));
+    await pick(image("one"));
+    input()!.value = "Look";
+    input()!.dispatchEvent(new Event("input"));
+    const remove = root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!;
+
+    send()!.click();
+    remove.focus();
+    await flush();
+
+    expect(remove.isConnected).toBe(true);
+    expect(document.activeElement).toBe(remove);
+  });
+
   it("keeps a dropped file that is no image from opening in place of the page", () => {
     const { root, error } = attachMount();
     const drop = new Event("drop", { cancelable: true, bubbles: true }) as DragEvent;

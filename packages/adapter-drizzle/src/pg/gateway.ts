@@ -70,7 +70,7 @@ export function createPgGateway(
   // is, and its data URLs are sifted out in JS.
   const uploadedAttachments = sql<
     string | null
-  >`CASE WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${sitepingComments.attachments}) AS image WHERE image->>'url' NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE CAST(${sitepingComments.attachments} AS text) END`;
+  >`CASE WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${sitepingComments.attachments}) = 'array' THEN ${sitepingComments.attachments} END) AS image WHERE image->>'url' NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE CAST(${sitepingComments.attachments} AS text) END`;
   /**
    * Uploaded image URLs of the comments of `feedbackIds`, grouped by feedback
    * — read before the feedbacks are deleted (the delete cascades to them).

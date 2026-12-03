@@ -41,13 +41,16 @@ export function createLibSQLGateway(
   // (without AUTOINCREMENT a deleted maximum may be reused, which still ranks
   // the new row after every row that remains).
   const insertionOrder = sql`${sitepingFeedbacks}.rowid`;
+  // Only a JSON array is expanded: a value the host application wrote that
+  // is not one (malformed text, a scalar, an object) expands to nothing.
+  const attachmentsArray = sql`CASE WHEN json_valid(${sitepingComments.attachments}) THEN (CASE WHEN json_type(${sitepingComments.attachments}) = 'array' THEN ${sitepingComments.attachments} END) END`;
   // A comment's `attachments` JSON text, or NULL when every image is inline:
   // a row of data URLs alone is never read back for cleanup. A row mixing
   // both (a storage that inlines some images) is, and its data URLs are
   // sifted out in JS.
   const uploadedAttachments = sql<
     string | null
-  >`CASE WHEN NOT EXISTS (SELECT 1 FROM json_each(${sitepingComments.attachments}) WHERE json_extract(value, '$.url') NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE ${sitepingComments.attachments} END`;
+  >`CASE WHEN NOT EXISTS (SELECT 1 FROM json_each(${attachmentsArray}) WHERE json_extract(value, '$.url') NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE ${sitepingComments.attachments} END`;
   /** Read the uploaded images of the comments matching `where`, as the first statement of a delete batch. */
   const selectUploadedAttachments = (where: SQL) =>
     db
@@ -243,7 +246,7 @@ export function createLibSQLGateway(
           .where(inArray(sitepingFeedbacks.screenshotUrl, [...screenshotUrls])),
         db
           .selectDistinct({ url: attachmentUrl })
-          .from(sql`${sitepingComments}, json_each(${sitepingComments.attachments}) AS ${attachment}`)
+          .from(sql`${sitepingComments}, json_each(${attachmentsArray}) AS ${attachment}`)
           .where(inArray(attachmentUrl, [...screenshotUrls])),
       ]);
       return new Set([...feedbackRows, ...commentRows].flatMap((row) => (row.url === null ? [] : [row.url])));

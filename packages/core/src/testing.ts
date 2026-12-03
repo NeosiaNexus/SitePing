@@ -1232,6 +1232,8 @@ export function testSitepingStore(
         for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK; i++) await store.addComment(fb.id, pictured());
 
         await expect(store.addComment(fb.id, pictured())).rejects.toSatisfy(isStoreLimit);
+        // The images' cap, not the thread's: clients tell the visitor a reply without them still fits.
+        await expect(store.addComment(fb.id, pictured())).rejects.toMatchObject({ limit: "attachedComments" });
         await expect(store.addComment(fb.id, commentInput({ authorRole: "client" }))).resolves.toMatchObject({
           authorRole: "client",
         });

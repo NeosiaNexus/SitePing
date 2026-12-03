@@ -73,6 +73,7 @@ export type {
   Serialized,
   SitepingCapabilities,
   SitepingStore,
+  StoreLimit,
 } from "@siteping/core";
 // Status/type constants + helpers
 // Store errors — throw these from adapter implementations

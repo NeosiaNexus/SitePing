@@ -57,6 +57,8 @@ interface ThreadView {
   add(comment: CommentResponse): void;
   /** Draw the draft's images again, after one was added or removed. */
   drawImages(): void;
+  /** Settle the attach button from the draft — without redrawing the images, which may hold the focus. */
+  drawAttach(): void;
   input: HTMLTextAreaElement;
   send: HTMLButtonElement;
   attach: HTMLButtonElement | null;
@@ -75,7 +77,7 @@ function showSending(view: ThreadView, sending: boolean): void {
   view.input.readOnly = sending;
   view.send.setAttribute("aria-busy", String(sending));
   view.send.setAttribute("aria-disabled", String(sending));
-  view.drawImages();
+  view.drawAttach();
 }
 
 export interface ThreadOptions {
@@ -134,6 +136,14 @@ function buildCommentImages(comment: CommentResponse, t: TFunction): HTMLElement
     list.appendChild(item);
   });
   return list;
+}
+
+/** Whether a paste's text is what the visitor copied — not an image's file name or address. */
+function isPastedText(text: string): boolean {
+  const value = text.trim();
+  if (!value) return false;
+  if (/[\r\n\t]/.test(value)) return true;
+  return !/^(https?:\/\/\S+|[^/\\]+\.(png|jpe?g|webp|gif|heic|heif|bmp|tiff?))$/i.test(value);
 }
 
 /** How many of the visitor side's replies in `comments` carry images — the store caps them per thread. */
@@ -254,6 +264,15 @@ export function buildThread(
   /** Whether the thread holds its most `client` replies with images — the store refuses another. */
   const imagesFull = (): boolean => attachedClientReplies(drawn) >= MAX_ATTACHED_COMMENTS_PER_FEEDBACK;
 
+  const drawAttach = (): void => {
+    if (!attach) return;
+    // The store keeps a bounded number of replies with images per thread.
+    const draftFull = (draft.images?.length ?? 0) + (draft.encoding ?? 0) >= MAX_COMMENT_ATTACHMENTS;
+    attach.hidden = imagesFull();
+    attach.setAttribute("aria-busy", String((draft.encoding ?? 0) > 0));
+    attach.setAttribute("aria-disabled", String(draftFull || draft.sending === true));
+  };
+
   const drawImages = (): void => {
     pending.replaceChildren();
     const images = draft.images ?? [];
@@ -282,18 +301,12 @@ export function buildThread(
       pending.appendChild(item);
     });
     pending.hidden = images.length === 0;
-    if (attach) {
-      // The store keeps a bounded number of replies with images per thread.
-      const threadFull = imagesFull();
-      const draftFull = images.length + (draft.encoding ?? 0) >= MAX_COMMENT_ATTACHMENTS;
-      attach.hidden = threadFull;
-      attach.setAttribute("aria-busy", String((draft.encoding ?? 0) > 0));
-      attach.setAttribute("aria-disabled", String(draftFull || draft.sending === true));
-    }
+    drawAttach();
   };
 
-  const rendered: ThreadView = { add, drawImages, input, send, attach, error, status };
+  const rendered: ThreadView = { add, drawImages, drawAttach, input, send, attach, error, status };
   draft.view = rendered;
+  drawImages();
   showSending(rendered, draft.sending === true);
 
   /** Encode and add `files` to the draft, as many as it still has room for. */
@@ -353,11 +366,12 @@ export function buildThread(
       files.value = "";
       void addImages(picked);
     });
-    // A pasted screenshot goes in the draft. A paste that carries text is
-    // left alone: a spreadsheet or a document puts a picture of the copied
-    // selection on the clipboard beside its text.
+    // A pasted screenshot goes in the draft. A paste whose text is more than
+    // an image's name or address is left to the field: a spreadsheet or a
+    // document puts a picture of the copied selection beside its text, while
+    // a copied file (its name) or a browser's "Copy Image" (its URL) is the image.
     input.addEventListener("paste", (event) => {
-      if (event.clipboardData?.getData("text/plain")) return;
+      if (isPastedText(event.clipboardData?.getData("text/plain") ?? "")) return;
       const pasted = imageFilesOf(event.clipboardData);
       if (pasted.length === 0) return;
       event.preventDefault();

@@ -816,12 +816,13 @@ export class PrismaStore implements SitepingStore {
       } catch (lookupError) {
         // Unknown whether the row exists: keep the uploads — an orphan is
         // acceptable, a stored comment pointing at deleted images is not.
-        if (urls) {
-          warnSafely(this.logger, "[siteping] PrismaStore: comment images kept — the insert's outcome is unknown", {
-            clientId: data.clientId,
-            error: lookupError,
-          });
-        }
+        warnSafely(
+          this.logger,
+          urls
+            ? "[siteping] PrismaStore: comment images kept — the insert's outcome is unknown"
+            : "[siteping] PrismaStore: could not read back the comment of a failed insert",
+          { clientId: data.clientId, error: lookupError },
+        );
         throw toStoreError(error);
       }
       // This attempt's uploads belong to no row — unless the stored comment

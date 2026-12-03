@@ -202,7 +202,7 @@ Un schéma MySQL synchronisé par une CLI antérieure garde des colonnes `VARCHA
 
 ### Migrer avant de déployer : les commentaires gagnent une colonne `attachments`
 
-La table des commentaires gagne une colonne nullable `attachments` pour les [images dans les réponses](/fr/docs/comments#images-dans-les-réponses) : `jsonb` sur PostgreSQL, texte JSON sur libSQL. Le store lit toutes les colonnes de ses tables : lancez `npx drizzle-kit generate` et appliquez la migration **avant** de déployer cette version, sans quoi chaque liste et chaque réponse échoue tant que la colonne n'existe pas. Voir [la page Drizzle](/fr/docs/adapters/drizzle).
+La table des commentaires gagne une colonne nullable `attachments` pour les [images dans les réponses](/fr/docs/comments#images-dans-les-réponses) : `jsonb` sur PostgreSQL, texte JSON sur libSQL. Le store lit toutes les colonnes de ses tables : lancez `npx drizzle-kit generate` et appliquez la migration **avant** de déployer cette version, sans quoi chaque liste et chaque réponse échoue tant que la colonne n'existe pas. Voir [la page Drizzle](/fr/docs/adapters/drizzle#ce-qui-est-créé).
 
 ## Les stores personnalisés
 
