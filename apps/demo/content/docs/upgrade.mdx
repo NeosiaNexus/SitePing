@@ -200,9 +200,7 @@ A MySQL schema synced by an earlier CLI keeps `VARCHAR(191)` columns that some v
 
 ## @siteping/adapter-drizzle
 
-### Migrate before you deploy: comments gain an `attachments` column
-
-The comments table gains a nullable `attachments` column for [images in replies](/docs/comments#images-in-replies): `jsonb` on PostgreSQL, JSON text on libSQL. The store reads every column of its tables, so run `npx drizzle-kit generate` and apply the migration **before** you deploy this version. Until the column exists, every list and every reply fails. See [the Drizzle page](/docs/adapters/drizzle#what-gets-created).
+`siteping_comments` gains a nullable `attachments` column (`jsonb` on PostgreSQL, JSON `text` on libSQL). Generate and apply the migration **before** deploying.
 
 ## Custom stores
 
@@ -225,7 +223,7 @@ class KvStore implements SitepingStore {
 
 ### New conformance cases
 
-`testSitepingStore` now checks text holding NUL or an unpaired surrogate (stored as sent, or with U+FFFD — `toStorableText` from `@siteping/adapter-kit` does it), a replayed reply through the optional `addCommentIfAbsent`, and, when you pass `failWrites`, that failed writes reject with `StorePersistenceError`. A suite that passed on 0.x may need the first fix; see [the conformance suite](/docs/adapters/writing-an-adapter#prove-it-the-conformance-suite). Its [images in replies](/docs/comments#images-in-replies) cases run only for a store that declares `commentAttachments: true`, and a store that does not declare it keeps passing.
+`testSitepingStore` now checks text holding NUL or an unpaired surrogate (stored as sent, or with U+FFFD — `toStorableText` from `@siteping/adapter-kit` does it), a replayed reply through the optional `addCommentIfAbsent`, and, when you pass `failWrites`, that failed writes reject with `StorePersistenceError`. A suite that passed on 0.x may need the first fix; see [the conformance suite](/docs/adapters/writing-an-adapter#prove-it-the-conformance-suite).
 
 ## Coming from an older 0.x
 

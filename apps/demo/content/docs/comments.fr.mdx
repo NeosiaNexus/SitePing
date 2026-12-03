@@ -37,13 +37,7 @@ Le tiroir montre le fil du feedback ouvert, et laisse votre équipe répondre et
 
 ## Images dans les réponses
 
-Un relecteur peut joindre jusqu'à 4 images à une réponse : une capture faite avec l'outil de son système, une photo du bug prise sur son téléphone. Dans le champ de réponse du widget, il choisit des fichiers avec **Joindre une image**, colle une capture dans le champ, ou dépose des fichiers sur le fil. Chaque image s'affiche en vignette, avec un bouton qui la retire du brouillon, et une réponse demande toujours quelques mots de texte. Le widget comme le dashboard affichent les images d'une réponse en vignettes, qui s'agrandissent sur place au clic.
-
-- **Seuls les pixels partent.** Le widget décode chaque fichier JPEG, PNG ou WebP et le redessine sur un canvas avant l'envoi. Ses métadonnées (EXIF, position GPS, texte PNG) disparaissent, et l'image est réduite à 1600 px sur son plus grand côté et à environ 450 Ko de data URL. Un autre client qui poste sur l'API envoie ce qu'il veut : le serveur vérifie le type et la taille, jamais les métadonnées.
-- **Stockées comme la capture d'écran du feedback.** Un store avec un [`ScreenshotStorage`](/fr/docs/adapters/screenshot-storage) y envoie chaque image et garde l'URL. Un store sans en garde la data URL elle-même, en ligne dans la base. Une réponse n'est jamais enregistrée sans les images envoyées avec elle : si un envoi échoue, la réponse échoue aussi (500), les images déjà envoyées sont supprimées et le widget garde le brouillon pour un nouvel essai. Les images sont supprimées du stockage avec leur réponse, leur feedback ou leur projet.
-- **Bornées.** Une réponse porte au plus 4 images (`MAX_COMMENT_ATTACHMENTS`), de 1,5 Mo de data URL chacune et 2 Mo en tout, pour tenir dans le `maxBodyBytes` par défaut de 4 Mo. Un fil contient au plus 10 réponses `client` avec images (`MAX_ATTACHED_COMMENTS_PER_FEEDBACK`). Au-delà, une réponse avec images répond `409`, une réponse sans image passe encore, et le widget ne propose plus **Joindre une image**. Les réponses `team` ne comptent pas et ne sont jamais refusées.
-- **Interrupteur.** `createSitepingHandler({ commentAttachments: false })` désactive les images. La liste ne les annonce plus, le widget masque donc son bouton, et une réponse avec images répond `501`. Sans `ScreenshotStorage`, chaque image vit dans votre base et dans chaque réponse de liste qui embarque son fil : branchez un stockage, ou désactivez les images, avant la production.
-- **Les stores qui les gardent.** Le store [Prisma](/fr/docs/adapters/prisma) les garde une fois la colonne `attachments` ajoutée par `sync` (il cherche la colonne dans le client généré). Les stores [Drizzle](/fr/docs/adapters/drizzle) les gardent une fois leur migration passée, et le store [mémoire](/fr/docs/adapters/memory) aussi. Le store [localStorage](/fr/docs/adapters/localstorage) ne les garde pas, son quota navigateur étant trop petit. Un [store maison](/fr/docs/adapters/writing-an-adapter) les active avec `commentAttachments: true`. Sans cela, le serveur répond `501` à une réponse avec images plutôt que de l'enregistrer sans elles.
+Les relecteurs peuvent joindre jusqu'à 4 images JPEG, PNG ou WebP par réponse (réencodées sur canvas à ≤1600 px / ~450 Ko chacune, 2 Mo en tout, 10 réponses `client` avec images max par fil). Elles utilisent le `ScreenshotStorage` configuré (ou des data URLs en ligne sans stockage) et sont supprimées avec leur réponse, feedback ou projet. Passez `commentAttachments: false` au handler serveur pour les désactiver (`501`).
 
 ## Ce que contient un commentaire
 
@@ -85,8 +79,6 @@ Content-Type: application/json
 }
 ```
 
-Ajoutez `"attachments": [{ "dataUrl": "data:image/png;base64,…" }]` pour joindre des [images](#images-dans-les-réponses). Chacune est une data URL JPEG, PNG ou WebP en base64, 4 au plus.
-
 Il répond `201` avec le commentaire. `authorRole` est optionnel et vaut `client` par défaut. `clientId` est obligatoire — `[a-zA-Z0-9_-]`, jusqu'à 191 caractères : générez-en un par commentaire (`crypto.randomUUID()`) et renvoyez le même en cas de relance du même texte. Une réponse modifiée est un nouveau commentaire, avec un nouveau `clientId` : le serveur ne compare que le `clientId`, donc une première tentative bel et bien arrivée reviendrait à sa place. Le widget et le dashboard font les deux.
 
 Une réponse enregistrée déclenche le [hook](/fr/docs/server#points-dextension) `onCommentCreated` et le [webhook](/fr/docs/server#événements) `comment.created` pour les webhooks qui s'y abonnent — une seule fois : un renvoi qui retrouve le commentaire enregistré ne déclenche ni l'un ni l'autre.
@@ -104,7 +96,7 @@ Il répond `200 { "deleted": true }`. Comme tout `DELETE`, il exige l'`apiKey` �
 
 ### Lire les fils
 
-La liste `GET` ne change pas, à trois ajouts près : les `comments` de chaque feedback ; un objet `capabilities` qui dit si le store accepte les commentaires (`comments`), sait les supprimer (`deleteComments`) et garder leurs [images](#images-dans-les-réponses) (`commentAttachments`, depuis le protocole 2) — un client peut ainsi masquer sa zone de réponse, ou ses boutons de suppression, d'emblée au lieu de tomber sur un `501` ; et les [`permissions`](/fr/docs/server#ce-que-chaque-appelant-peut-faire) de ce demandeur, sur chaque feedback, sur chaque commentaire (`canDelete`) et, avec `canDeleteAll`, sur la liste :
+La liste `GET` ne change pas, à trois ajouts près : les `comments` de chaque feedback ; un objet `capabilities` qui dit si le store accepte les commentaires (`comments`) et sait les supprimer (`deleteComments`) — un client peut ainsi masquer sa zone de réponse, ou ses boutons de suppression, d'emblée au lieu de tomber sur un `501` ; et les [`permissions`](/fr/docs/server#ce-que-chaque-appelant-peut-faire) de ce demandeur, sur chaque feedback, sur chaque commentaire (`canDelete`) et, avec `canDeleteAll`, sur la liste :
 
 ```json
 {
@@ -131,11 +123,10 @@ La liste `GET` ne change pas, à trois ajouts près : les `comments` de chaque f
 | `403` | Refus d'`authorize` — ou, avec `access`, une `Origin` hors d'`allowedOrigins` (contrôle CSRF) |
 | `404 { error: "Feedback not found" }` | Feedback inconnu, ou d'un autre projet |
 | `404 { error: "Comment not found" }` | Le commentaire n'est pas dans le fil de ce feedback |
-| `409 { error }` | Un commentaire `client` sur un fil qui en contient déjà 100, ou un commentaire `client` avec images sur un fil qui en contient déjà 10 (une réponse `team` n'est jamais refusée pour ces raisons), ou le `clientId` est déjà utilisé sur un autre feedback |
+| `409 { error }` | Un commentaire `client` sur un fil qui en contient déjà 100 (une réponse `team` n'est jamais refusée pour cette raison), ou le `clientId` est déjà utilisé sur un autre feedback |
 | `415 { error }` | Avec `access`, un corps sans `Content-Type: application/json` (contrôle CSRF) |
 | `422 { error }` | Une valeur plus longue que ce que tient le store — un nom de plus de 191 caractères dans [les colonnes MySQL de Prisma](/fr/docs/adapters/prisma#schéma-de-base-de-données) |
 | `501 { error: "Comments are not supported by this store" }` | Le store ne garde aucun commentaire — voir [activer les fils](#activer-les-fils-sur-votre-store) |
-| `501 { error: "Comment attachments are not accepted by this server" }` | Une réponse avec images, quand le store n'en garde pas ou avec `commentAttachments: false` — voir [images](#images-dans-les-réponses) |
 
 ## Le rôle équipe
 

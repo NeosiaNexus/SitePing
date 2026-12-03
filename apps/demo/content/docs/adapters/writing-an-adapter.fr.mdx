@@ -152,8 +152,6 @@ Implémentez-la dès que votre store sert plus d'un projet. En son absence, les 
 
 `buildCommentRecord(data, { id, feedbackId })` construit l'enregistrement, et `createCollectionStore` implémente les trois méthodes quand vous passez `comments: true`. Passez-le dès que `load` rend le `createdAt` de chaque commentaire sous forme de `Date` — un backend JSON le ranime comme les dates de l'enregistrement. Les fils sont désactivés par défaut : un adapter snapshot écrit avant eux garde sa surface, et son format de stockage, quand le kit se met à jour.
 
-**Images dans les réponses.** Mettez `commentAttachments: true` sur votre store une fois que `addComment` garde `data.attachments` (`{ dataUrl }[]`, 4 au plus) et les renvoie en `attachments: { url }[]`. Sans cela, le handler répond `501` à une réponse avec images au lieu de laisser votre store les perdre. Un store qui le déclare n'enregistre jamais une réponse sans les images envoyées avec elle : quand l'une ne peut pas être enregistrée, il lève `StorePersistenceError` et ne garde rien. Il refuse une réponse avant tout envoi quand elle serait refusée de toute façon, et il lève `StoreLimitError` pour une réponse `client` avec images sur un fil qui en contient déjà `MAX_ATTACHED_COMMENTS_PER_FEEDBACK` (10). Envoyez les images par votre `ScreenshotStorage` comme une capture, ou gardez les data URLs en ligne. `createCollectionStore` les garde en ligne quand vous passez `commentAttachments: true` à côté de `comments: true`.
-
 ## La preuve : la suite de conformité
 
 La même suite que celle des adapters officiels. Pointez-la vers une factory qui renvoie un store neuf et vide, et elle exerce tout le contrat — environ 70 tests :

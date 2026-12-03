@@ -200,9 +200,7 @@ Un schéma MySQL synchronisé par une CLI antérieure garde des colonnes `VARCHA
 
 ## @siteping/adapter-drizzle
 
-### Migrer avant de déployer : les commentaires gagnent une colonne `attachments`
-
-La table des commentaires gagne une colonne nullable `attachments` pour les [images dans les réponses](/fr/docs/comments#images-dans-les-réponses) : `jsonb` sur PostgreSQL, texte JSON sur libSQL. Le store lit toutes les colonnes de ses tables : lancez `npx drizzle-kit generate` et appliquez la migration **avant** de déployer cette version, sans quoi chaque liste et chaque réponse échoue tant que la colonne n'existe pas. Voir [la page Drizzle](/fr/docs/adapters/drizzle#ce-qui-est-créé).
+`siteping_comments` gagne une colonne nullable `attachments` (`jsonb` sur PostgreSQL, `text` JSON sur libSQL). Générez et appliquez la migration **avant** de déployer.
 
 ## Les stores personnalisés
 
@@ -225,7 +223,7 @@ class KvStore implements SitepingStore {
 
 ### De nouveaux cas de conformité
 
-`testSitepingStore` vérifie désormais le texte qui contient NUL ou un surrogate isolé (enregistré tel quel, ou avec U+FFFD — `toStorableText` de `@siteping/adapter-kit` s'en charge), une réponse rejouée via l'optionnel `addCommentIfAbsent`, et, quand vous passez `failWrites`, que les écritures en échec rejettent avec `StorePersistenceError`. Une suite qui passait en 0.x peut demander le premier correctif ; voir [la suite de conformité](/fr/docs/adapters/writing-an-adapter#la-preuve--la-suite-de-conformité). Ses cas sur les [images dans les réponses](/fr/docs/comments#images-dans-les-réponses) ne tournent que pour un store qui déclare `commentAttachments: true`, et un store qui ne le déclare pas continue de passer.
+`testSitepingStore` vérifie désormais le texte qui contient NUL ou un surrogate isolé (enregistré tel quel, ou avec U+FFFD — `toStorableText` de `@siteping/adapter-kit` s'en charge), une réponse rejouée via l'optionnel `addCommentIfAbsent`, et, quand vous passez `failWrites`, que les écritures en échec rejettent avec `StorePersistenceError`. Une suite qui passait en 0.x peut demander le premier correctif ; voir [la suite de conformité](/fr/docs/adapters/writing-an-adapter#la-preuve--la-suite-de-conformité).
 
 ## Depuis une 0.x plus ancienne
 
