@@ -388,9 +388,13 @@ describe("buildThread — images", () => {
   it("attaches a pasted screenshot, and leaves a text paste alone", async () => {
     const { input, pending } = attachMount();
     const pasted = new Event("paste", { cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(pasted, "clipboardData", { value: { files: [image("pasted")], items: [] } });
+    Object.defineProperty(pasted, "clipboardData", {
+      value: { files: [image("pasted")], items: [], getData: () => "" },
+    });
     const text = new Event("paste", { cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(text, "clipboardData", { value: { files: [], items: [{ kind: "string" }] } });
+    Object.defineProperty(text, "clipboardData", {
+      value: { files: [], items: [{ kind: "string" }], getData: () => "hello" },
+    });
 
     input()!.dispatchEvent(pasted);
     input()!.dispatchEvent(text);
@@ -457,6 +461,73 @@ describe("buildThread — images", () => {
     expect(img.alt).toBe("Attached image 1 of 1");
     buttons[0]!.click();
     expect(buttons[0]!.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("keeps the attach button inert after a failed send with a full draft", async () => {
+    const { pick, input, send, post, attach } = attachMount();
+    post.mockRejectedValue(new Error("offline"));
+    await pick(image("1"), image("2"), image("3"), image("4"));
+    input()!.value = "Look";
+    input()!.dispatchEvent(new Event("input"));
+
+    send()!.click();
+    await flush();
+
+    expect(attach()?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("leaves a paste that carries text to the field, even with a picture of it", async () => {
+    const { input, pending } = attachMount();
+    const sheet = new Event("paste", { cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(sheet, "clipboardData", {
+      value: { files: [image("cells")], items: [], getData: (type: string) => (type === "text/plain" ? "A1\tB1" : "") },
+    });
+
+    input()!.dispatchEvent(sheet);
+    await flush();
+
+    expect(sheet.defaultPrevented).toBe(false);
+    expect(pending()).toHaveLength(0);
+  });
+
+  it("keeps a dropped file that is no image from opening in place of the page", () => {
+    const { root, error } = attachMount();
+    const drop = new Event("drop", { cancelable: true, bubbles: true }) as DragEvent;
+    Object.defineProperty(drop, "dataTransfer", {
+      value: { types: ["Files"], files: [image("doc", "application/pdf")], items: [] },
+    });
+
+    root!.dispatchEvent(drop);
+
+    expect(drop.defaultPrevented).toBe(true);
+    expect(error()?.textContent).toBe(t("comments.imageError.type"));
+  });
+
+  it("says the thread is full, not its images, when a reply with images meets the reply cap", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => makeComment({ id: `c-${i}` }));
+    const { pick, input, send, post, error } = attachMount(makeFeedback(full));
+    post.mockRejectedValue(new StoreLimitError());
+    await pick(image("one"));
+    input()!.value = "Look";
+    input()!.dispatchEvent(new Event("input"));
+
+    send()!.click();
+    await flush();
+
+    expect(error()?.textContent).toBe(t("comments.full"));
+  });
+
+  it("refuses images once the thread holds its most replies with images, whatever the way in", async () => {
+    const full = Array.from({ length: 10 }, (_, i) => makeComment({ id: `c-${i}`, attachments: [{ url: PNG }] }));
+    const { input, pending, error } = attachMount(makeFeedback(full));
+    const pasted = new Event("paste", { cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasted, "clipboardData", { value: { files: [image("late")], items: [], getData: () => "" } });
+
+    input()!.dispatchEvent(pasted);
+    await flush();
+
+    expect(pending()).toHaveLength(0);
+    expect(error()?.textContent).toBe(t("comments.imagesFull"));
   });
 
   it("hides the attach button once the thread holds its most replies with images", () => {

@@ -165,6 +165,7 @@ export class PrismaStore implements SitepingStore {
     findByClientId(clientId: string): Promise<FeedbackRecord | null>;
     private findComment;
     getFeedbacks(query: FeedbackQuery): Promise<FeedbackPage>;
+    private readonly hasAttachmentsColumn;
     private readonly include;
     private inlineFallbackWarned;
     private inlineScreenshot;
@@ -257,8 +258,11 @@ export class StoreDuplicateError extends Error {
 }
 
 export class StoreLimitError extends Error {
-    constructor(message?: string, options?: ErrorOptions);
+    constructor(message?: string, options?: ErrorOptions & {
+        limit?: StoreLimit | undefined;
+    });
     readonly code: "STORE_LIMIT";
+    readonly limit: StoreLimit;
 }
 
 export class StoreNotFoundError extends Error {
@@ -525,4 +529,6 @@ interface SitepingLogger {
     error(message: string, context: Record<string, unknown>): Promise<void> | void;
     warn?(message: string, context: Record<string, unknown>): Promise<void> | void;
 }
+
+type StoreLimit = "attachedComments" | "comments";
 ```

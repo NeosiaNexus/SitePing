@@ -452,6 +452,10 @@ export const DETAIL_CSS = /* css */ `
     box-shadow: var(--sp-ring);
   }
 
+  .sp-thread-attach[hidden] {
+    display: none;
+  }
+
   .sp-thread-attach[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;

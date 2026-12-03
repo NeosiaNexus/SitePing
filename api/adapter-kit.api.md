@@ -425,8 +425,11 @@ export class StoreDuplicateError extends Error {
 }
 
 export class StoreLimitError extends Error {
-    constructor(message?: string, options?: ErrorOptions);
+    constructor(message?: string, options?: ErrorOptions & {
+        limit?: StoreLimit | undefined;
+    });
     readonly code: "STORE_LIMIT";
+    readonly limit: StoreLimit;
 }
 
 export class StoreNotFoundError extends Error {
@@ -510,6 +513,8 @@ interface CommentPermissions {
 type Prettify<T> = {
     [K in keyof T]: T[K];
 } & {};
+
+type StoreLimit = "attachedComments" | "comments";
 ```
 
 ## @siteping/adapter-kit/testing

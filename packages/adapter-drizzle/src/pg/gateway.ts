@@ -65,10 +65,12 @@ export function createPgGateway(
     return totals?.total ?? 0;
   };
   // A comment's `attachments` as JSON text — never parsed by the driver — or
-  // NULL when its images are inline: data URLs are never read back for cleanup.
+  // NULL when every image is inline: a row of data URLs alone is never read
+  // back for cleanup. A row mixing both (a storage that inlines some images)
+  // is, and its data URLs are sifted out in JS.
   const uploadedAttachments = sql<
     string | null
-  >`CASE WHEN ${sitepingComments.attachments}->0->>'url' LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN} THEN NULL ELSE CAST(${sitepingComments.attachments} AS text) END`;
+  >`CASE WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${sitepingComments.attachments}) AS image WHERE image->>'url' NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE CAST(${sitepingComments.attachments} AS text) END`;
   /**
    * Uploaded image URLs of the comments of `feedbackIds`, grouped by feedback
    * — read before the feedbacks are deleted (the delete cascades to them).

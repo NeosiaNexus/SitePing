@@ -41,11 +41,13 @@ export function createLibSQLGateway(
   // (without AUTOINCREMENT a deleted maximum may be reused, which still ranks
   // the new row after every row that remains).
   const insertionOrder = sql`${sitepingFeedbacks}.rowid`;
-  // A comment's `attachments` JSON text, or NULL when its images are inline:
-  // data URLs are never read back for cleanup.
+  // A comment's `attachments` JSON text, or NULL when every image is inline:
+  // a row of data URLs alone is never read back for cleanup. A row mixing
+  // both (a storage that inlines some images) is, and its data URLs are
+  // sifted out in JS.
   const uploadedAttachments = sql<
     string | null
-  >`CASE WHEN json_extract(${sitepingComments.attachments}, '$[0].url') LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN} THEN NULL ELSE ${sitepingComments.attachments} END`;
+  >`CASE WHEN NOT EXISTS (SELECT 1 FROM json_each(${sitepingComments.attachments}) WHERE json_extract(value, '$.url') NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE ${sitepingComments.attachments} END`;
   /** Read the uploaded images of the comments matching `where`, as the first statement of a delete batch. */
   const selectUploadedAttachments = (where: SQL) =>
     db

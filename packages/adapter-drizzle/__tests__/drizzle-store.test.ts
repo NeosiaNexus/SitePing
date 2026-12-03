@@ -1973,6 +1973,29 @@ for (const dialect of dialects) {
         expect(sorted(deletions)).toEqual(sorted(uploaded.attachments?.map((attachment) => attachment.url)));
       });
 
+      it("discards the uploaded images of a reply that keeps some of its images inline", async () => {
+        const deletions: string[] = [];
+        let uploads = 0;
+        // A storage that inlines its first image (the documented fallback) and uploads the rest.
+        const storage = {
+          upload: async (dataUrl: string) => ({
+            url: uploads++ === 0 ? dataUrl : `https://cdn.example.com/mixed-${uploads}`,
+          }),
+          delete: async (url: string) => {
+            deletions.push(url);
+          },
+        };
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const feedback = await store.createFeedback(feedbackInput());
+        const mixed = await store.addComment(feedback.id, pictured(3));
+
+        await store.deleteComment(feedback.id, mixed.id);
+
+        const urls = mixed.attachments?.map((attachment) => attachment.url) ?? [];
+        expect(urls[0]?.startsWith("data:")).toBe(true);
+        expect(sorted(deletions)).toEqual(sorted(urls.slice(1)));
+      });
+
       it("discards the uploaded images of a thread with its feedback, and of a project's threads", async () => {
         const { storage, deletions } = recordingStorage();
         const store = database.createStore({ screenshotStorage: storage, logger });

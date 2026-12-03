@@ -198,6 +198,12 @@ A MySQL schema synced by an earlier CLI keeps `VARCHAR(191)` columns that some v
 - **On PostgreSQL, a page URL too long for the `(projectName, url)` index answers `422`** instead of `500`, like any value too long for the store: an index entry holds 2704 bytes, which a long URL of non-ASCII characters can exceed. The widget no longer retries or queues such a submission; `onError` receives a `VALIDATION` error.
 - **On MySQL, "Delete all" removes only the project named exactly as asked.** The collation of the tables ignores case, accents and trailing spaces, so it also removed the feedback of `ACME ` or `Acmé` along with `acme`'s. That feedback now stays, and still shows in `acme`'s lists, which compare names the same way. See [Database schema](/docs/adapters/prisma#database-schema).
 
+## @siteping/adapter-drizzle
+
+### Migrate before you deploy: comments gain an `attachments` column
+
+The comments table gains a nullable `attachments` column for [images in replies](/docs/comments#images-in-replies): `jsonb` on PostgreSQL, JSON text on libSQL. The store reads every column of its tables, so run `npx drizzle-kit generate` and apply the migration **before** you deploy this version. Until the column exists, every list and every reply fails. See [the Drizzle page](/docs/adapters/drizzle#what-gets-created).
+
 ## Custom stores
 
 ### `verifyProjectOwnership` is required

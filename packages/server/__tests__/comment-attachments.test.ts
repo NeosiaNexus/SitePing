@@ -6,6 +6,7 @@ import {
   type FeedbackResponseList,
   MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
   MAX_COMMENT_ATTACHMENTS,
+  MAX_COMMENTS_PER_FEEDBACK,
   type SitepingStore,
 } from "@siteping/core";
 import { describe, expect, it, vi } from "vitest";
@@ -189,6 +190,26 @@ describe("comment attachments — HTTP", () => {
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: expect.stringContaining("with attachments") });
     expect(plain.status).toBe(201);
+  });
+
+  it("answers a full thread's 409, not the images', when a reply with images meets the reply cap", async () => {
+    const store = new MemoryStore();
+    const handler = createSitepingHandler({ store });
+    const fb = await feedback(handler);
+    for (let i = 0; i < MAX_COMMENTS_PER_FEEDBACK; i++) {
+      await store.addComment(fb.id, {
+        body: "x",
+        authorName: "B",
+        authorEmail: "b@example.com",
+        authorRole: "client",
+        clientId: `filler-${i}`,
+      });
+    }
+
+    const refused = await handler.POST(post(reply(fb.id, { attachments: [{ dataUrl: PNG }] })));
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: expect.not.stringContaining("with attachments") });
   });
 
   it("says how many images a reply carries in Slack and Discord, never their URLs", () => {

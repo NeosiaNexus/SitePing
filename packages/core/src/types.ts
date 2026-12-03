@@ -1029,11 +1029,22 @@ export class StorePersistenceError extends Error {
  */
 export class StoreLimitError extends Error {
   readonly code = "STORE_LIMIT" as const;
-  constructor(message = "Store limit reached", options?: ErrorOptions) {
+  /**
+   * Which bound the write met: `comments` — the thread holds
+   * `MAX_COMMENTS_PER_FEEDBACK` `client` comments —, or `attachedComments` —
+   * it holds `MAX_ATTACHED_COMMENTS_PER_FEEDBACK` of them with images, so a
+   * reply without images would still be taken.
+   */
+  readonly limit: StoreLimit;
+  constructor(message = "Store limit reached", options?: ErrorOptions & { limit?: StoreLimit | undefined }) {
     super(message, options);
     this.name = "StoreLimitError";
+    this.limit = options?.limit ?? "comments";
   }
 }
+
+/** The bounds a `StoreLimitError` reports — see `StoreLimitError.limit`. */
+export type StoreLimit = "comments" | "attachedComments";
 
 /**
  * Thrown when a value is longer than the store can hold, though the HTTP

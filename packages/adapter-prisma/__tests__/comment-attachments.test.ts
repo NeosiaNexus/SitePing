@@ -205,12 +205,47 @@ describe("PrismaStore — storing a reply's images", () => {
 
     expect(error).toBeInstanceOf(StorePersistenceError);
     expect((error as Error).cause).toEqual(new Error("S3 down"));
-    expect(storage.upload).toHaveBeenCalledTimes(2);
+    // Uploads run concurrently: every one that landed is discarded.
+    expect(storage.upload).toHaveBeenCalledTimes(3);
     expect(storage.delete).toHaveBeenCalledWith(`https://cdn.example.com/${fb.id}/1`);
+    expect(storage.delete).toHaveBeenCalledWith(`https://cdn.example.com/${fb.id}/3`);
     expect(held.size).toBe(0);
     expect(prisma.sitepingComment?.rows).toEqual([]);
     // The same clientId can still be stored on retry.
     await expect(store.addComment?.(fb.id, input)).resolves.toMatchObject({ clientId: input.clientId });
+  });
+
+  it("keeps deleting stored images with their comment when new images are turned off", async () => {
+    const { storage, held } = recordingStorage();
+    const prisma = fakePrisma();
+    const writer = new PrismaStore(prisma, { screenshotStorage: storage });
+    const fb = await writer.createFeedback(feedbackInput("switched-off"));
+    const comment = await writer.addComment?.(fb.id, reply({ attachments: [{ dataUrl: PNG }] }));
+    const off = new PrismaStore(prisma, { screenshotStorage: storage, commentAttachments: false });
+
+    expect(off.commentAttachments).toBe(false);
+    await off.deleteComment?.(fb.id, comment?.id ?? "");
+
+    expect(held.size).toBe(0);
+  });
+
+  it("keeps the images of an insert that committed although the driver reported a failure", async () => {
+    const { storage, held } = recordingStorage();
+    const prisma = fakePrisma();
+    const store = new PrismaStore(prisma, { screenshotStorage: storage });
+    const fb = await store.createFeedback(feedbackInput("committed"));
+    const comments = prisma.sitepingComment;
+    if (!comments) throw new Error("no comment model");
+    const create = comments.create.bind(comments);
+    comments.create = async (args: unknown) => {
+      await create(args as never);
+      throw new Error("connection reset after commit");
+    };
+
+    await expect(store.addComment?.(fb.id, reply({ attachments: [{ dataUrl: PNG }] }))).rejects.toThrow();
+
+    expect(held.size).toBe(1);
+    expect(storage.delete).not.toHaveBeenCalled();
   });
 
   it("uploads nothing for a replayed clientId", async () => {

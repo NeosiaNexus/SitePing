@@ -740,5 +740,6 @@ function clientCommentsLimit(): StoreLimitError {
 function attachedCommentsLimit(): StoreLimitError {
   return new StoreLimitError(
     `A thread holds at most ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK} client comments with attachments`,
+    { limit: "attachedComments" },
   );
 }

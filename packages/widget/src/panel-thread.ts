@@ -12,6 +12,7 @@ import {
   isThreadFull,
   MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
   MAX_COMMENT_ATTACHMENTS,
+  MAX_COMMENTS_PER_FEEDBACK,
   newClientId,
 } from "@siteping/core";
 import {
@@ -65,15 +66,16 @@ interface ThreadView {
 
 /**
  * Show a send in flight on a render: the field read-only, Send busy (a CSS
- * spinner), the image controls inert. Read-only and `aria-disabled` rather
- * than disabled: a disabled control drops the keyboard focus, and the
- * identity prompt could not hand it back on close.
+ * spinner), the image controls inert (`drawImages` decides them, from the
+ * draft). Read-only and `aria-disabled` rather than disabled: a disabled
+ * control drops the keyboard focus, and the identity prompt could not hand
+ * it back on close.
  */
-function showSending({ input, send, attach }: ThreadView, sending: boolean): void {
-  input.readOnly = sending;
-  send.setAttribute("aria-busy", String(sending));
-  send.setAttribute("aria-disabled", String(sending));
-  attach?.setAttribute("aria-disabled", String(sending));
+function showSending(view: ThreadView, sending: boolean): void {
+  view.input.readOnly = sending;
+  view.send.setAttribute("aria-busy", String(sending));
+  view.send.setAttribute("aria-disabled", String(sending));
+  view.drawImages();
 }
 
 export interface ThreadOptions {
@@ -249,6 +251,9 @@ export function buildThread(
   root.append(foot, error, status);
   if (picker) root.appendChild(picker);
 
+  /** Whether the thread holds its most `client` replies with images — the store refuses another. */
+  const imagesFull = (): boolean => attachedClientReplies(drawn) >= MAX_ATTACHED_COMMENTS_PER_FEEDBACK;
+
   const drawImages = (): void => {
     pending.replaceChildren();
     const images = draft.images ?? [];
@@ -270,7 +275,8 @@ export function buildThread(
         setText(view.status, t("comments.imageRemoved"));
         // The focus stays in the composer: on the next image's button, else the field.
         const next = view.input.parentElement?.querySelectorAll<HTMLButtonElement>(".sp-thread-pending-remove");
-        (next?.[Math.min(index, (next?.length ?? 1) - 1)] ?? view.attach ?? view.input).focus();
+        const attachButton = view.attach && !view.attach.hidden ? view.attach : null;
+        (next?.[Math.min(index, (next?.length ?? 1) - 1)] ?? attachButton ?? view.input).focus();
       });
       item.append(img, remove);
       pending.appendChild(item);
@@ -278,7 +284,7 @@ export function buildThread(
     pending.hidden = images.length === 0;
     if (attach) {
       // The store keeps a bounded number of replies with images per thread.
-      const threadFull = attachedClientReplies(drawn) >= MAX_ATTACHED_COMMENTS_PER_FEEDBACK;
+      const threadFull = imagesFull();
       const draftFull = images.length + (draft.encoding ?? 0) >= MAX_COMMENT_ATTACHMENTS;
       attach.hidden = threadFull;
       attach.setAttribute("aria-busy", String((draft.encoding ?? 0) > 0));
@@ -288,7 +294,6 @@ export function buildThread(
 
   const rendered: ThreadView = { add, drawImages, input, send, attach, error, status };
   draft.view = rendered;
-  drawImages();
   showSending(rendered, draft.sending === true);
 
   /** Encode and add `files` to the draft, as many as it still has room for. */
@@ -297,6 +302,10 @@ export function buildThread(
     const room = MAX_COMMENT_ATTACHMENTS - (draft.images?.length ?? 0) - (draft.encoding ?? 0);
     const view = draft.view ?? rendered;
     setText(view.error, "");
+    if (imagesFull()) {
+      setText(view.error, t("comments.imagesFull"));
+      return;
+    }
     if (room <= 0) {
       setText(view.error, tWithParams(t, "comments.imageLimit", { max: MAX_COMMENT_ATTACHMENTS }));
       return;
@@ -306,10 +315,12 @@ export function buildThread(
     view.drawImages();
     setText(view.status, t("comments.imagePreparing"));
     let failure = files.length > room ? tWithParams(t, "comments.imageLimit", { max: MAX_COMMENT_ATTACHMENTS }) : "";
+    let added = 0;
     for (const file of taken) {
       try {
         const image = await encodeCommentImage(file, codec);
         draft.images = [...(draft.images ?? []), image];
+        added++;
       } catch (cause) {
         const reason = cause instanceof CommentImageError ? cause.reason : "decode";
         failure = t(`comments.imageError.${reason}`);
@@ -321,9 +332,12 @@ export function buildThread(
     const current = draft.view ?? rendered;
     current.drawImages();
     setText(current.error, failure);
+    // Announced only when one did go in: a failure is the alert's to say.
     setText(
       current.status,
-      tWithParams(t, "comments.imageAdded", { count: draft.images?.length ?? 0, max: MAX_COMMENT_ATTACHMENTS }),
+      added > 0
+        ? tWithParams(t, "comments.imageAdded", { count: draft.images?.length ?? 0, max: MAX_COMMENT_ATTACHMENTS })
+        : "",
     );
   };
 
@@ -339,8 +353,11 @@ export function buildThread(
       files.value = "";
       void addImages(picked);
     });
-    // A pasted screenshot goes in the draft; a text paste is left alone.
+    // A pasted screenshot goes in the draft. A paste that carries text is
+    // left alone: a spreadsheet or a document puts a picture of the copied
+    // selection on the clipboard beside its text.
     input.addEventListener("paste", (event) => {
+      if (event.clipboardData?.getData("text/plain")) return;
       const pasted = imageFilesOf(event.clipboardData);
       if (pasted.length === 0) return;
       event.preventDefault();
@@ -351,10 +368,16 @@ export function buildThread(
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
     });
+    // Any dropped file stays in the composer: left to the browser, it would
+    // open the file in place of the host page, and the draft with it.
     root.addEventListener("drop", (event) => {
-      const dropped = imageFilesOf(event.dataTransfer);
-      if (dropped.length === 0) return;
+      if (!event.dataTransfer?.types.includes("Files")) return;
       event.preventDefault();
+      const dropped = imageFilesOf(event.dataTransfer);
+      if (dropped.length === 0) {
+        setText((draft.view ?? rendered).error, t("comments.imageError.type"));
+        return;
+      }
       void addImages(dropped);
     });
   }
@@ -385,11 +408,13 @@ export function buildThread(
     try {
       comment = await post(body, clientId, images);
     } catch (error) {
-      // Retrying won't help a full thread. A full thread may refuse only the
-      // images: the store caps the replies that carry some.
-      failed = t(
-        isThreadFull(error) ? (images.length > 0 ? "comments.imagesFull" : "comments.full") : "comments.error",
-      );
+      // Retrying won't help a full thread. A thread may refuse only the
+      // images: the store caps the replies that carry some — unless it holds
+      // its most replies of any kind, which a reply without images meets too.
+      const full = isThreadFull(error);
+      const imagesOnly =
+        full && images.length > 0 && drawn.filter((c) => c.authorRole === "client").length < MAX_COMMENTS_PER_FEEDBACK;
+      failed = t(imagesOnly ? "comments.imagesFull" : full ? "comments.full" : "comments.error");
     }
     draft.sending = false;
     // The thread may have been drawn again meanwhile: settle the one on screen.

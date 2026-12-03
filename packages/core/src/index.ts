@@ -111,6 +111,7 @@ export type {
   SitepingStoreConfig,
   SitepingTheme,
   SitepingUnsubscribe,
+  StoreLimit,
 } from "./types.js";
 export {
   ANCHOR_ELEMENT_ID_MAX,
