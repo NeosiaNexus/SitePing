@@ -117,6 +117,7 @@ describe("encodeCommentImage & imageFilesOf", () => {
     expect(imageFilesOf({ files: [png, file("text/plain")], items: [] } as unknown as DataTransfer)).toEqual([png]);
     expect(imageFilesOf({ files: [], items: [{ kind: "string" }] } as unknown as DataTransfer)).toEqual([]);
     expect(imageFilesOf(null)).toEqual([]);
+    expect(imageFilesOf({} as DataTransfer)).toEqual([]);
     expect(
       imageFilesOf({ files: [], items: [{ kind: "file", getAsFile: () => png }] } as unknown as DataTransfer),
     ).toEqual([png]);

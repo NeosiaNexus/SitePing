@@ -827,6 +827,14 @@ describe("comment attachments — HTTP & webhooks", () => {
     });
     expect(
       JSON.stringify(
+        buildDeliveryPayload("slack", {
+          event: "comment.created",
+          comment: { ...comment, attachments: [{ url: PNG }] },
+        }),
+      ),
+    ).toContain("1 image attached");
+    expect(
+      JSON.stringify(
         buildDeliveryPayload("slack", { event: "comment.created", comment: { ...comment, attachments: null } }),
       ),
     ).not.toContain("Attachments");

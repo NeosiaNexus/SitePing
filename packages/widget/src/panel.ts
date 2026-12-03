@@ -636,8 +636,7 @@ export class Panel {
     return (
       Array.from(this.root.querySelectorAll("textarea")).some((field) => field.value.trim() !== "") ||
       Array.from(this.threadDrafts.values()).some(
-        (draft) =>
-          draft.view?.input.isConnected === true && ((draft.images?.length ?? 0) > 0 || (draft.encoding ?? 0) > 0),
+        (draft) => draft.view?.input.isConnected && Boolean(draft.images?.length || draft.encoding),
       )
     );
   }
@@ -1721,7 +1720,7 @@ export class Panel {
     feedback: FeedbackResponse,
     body: string,
     clientId: string,
-    images: readonly string[] = [],
+    images: readonly string[],
   ): Promise<CommentResponse | null> {
     const identity = await this.resolveIdentity();
     if (!identity) return null;

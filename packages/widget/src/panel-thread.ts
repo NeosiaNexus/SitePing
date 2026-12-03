@@ -174,6 +174,7 @@ export function buildThread(
   if (!canPost) return root;
 
   draft.images ??= [];
+  draft.encoding ??= 0;
   const input = document.createElement("textarea");
   input.className = "sp-input sp-thread-input";
   input.rows = 3;
@@ -228,19 +229,19 @@ export function buildThread(
   const imagesFull = () =>
     drawn.filter((c) => c.authorRole === "client" && (c.attachments?.length ?? 0) > 0).length >=
     MAX_ATTACHED_COMMENTS_PER_FEEDBACK;
-  const currentView = () => draft.view ?? rendered;
+  const state = draft as ThreadDraft & { images: string[]; encoding: number; view: ThreadView };
   const drawAttach = (): void => {
     if (!attach) return;
     attach.hidden = imagesFull();
-    attach.setAttribute("aria-busy", String((draft.encoding ?? 0) > 0));
+    attach.setAttribute("aria-busy", String(state.encoding > 0));
     attach.setAttribute(
       "aria-disabled",
-      String((draft.images?.length ?? 0) + (draft.encoding ?? 0) >= MAX_COMMENT_ATTACHMENTS || draft.sending === true),
+      String(state.images.length + state.encoding >= MAX_COMMENT_ATTACHMENTS || state.sending === true),
     );
   };
   const drawImages = (): void => {
     if (!pending) return;
-    const images = draft.images ?? [];
+    const images = state.images;
     pending.replaceChildren(
       ...images.map((image, index) => {
         const item = el("li", { class: "sp-thread-pending-item" });
@@ -251,14 +252,14 @@ export function buildThread(
         });
         remove.appendChild(parseSvg(ICON_CLOSE));
         remove.addEventListener("click", () => {
-          if (draft.sending) return;
-          draft.images = (draft.images ?? []).filter((_, i) => i !== index);
-          const view = currentView();
+          if (state.sending) return;
+          state.images = state.images.filter((_, i) => i !== index);
+          const view = state.view;
           view.drawImages();
           setText(view.status, t("comments.imageRemoved"));
           const btns = view.input.parentElement?.querySelectorAll<HTMLButtonElement>(".sp-thread-pending-remove");
           const fallback = view.attach && !view.attach.hidden ? view.attach : view.input;
-          (btns?.[Math.min(index, (btns?.length ?? 1) - 1)] ?? fallback).focus();
+          (btns?.[Math.min(index, btns.length - 1)] ?? fallback).focus();
         });
         item.append(
           el("img", {
@@ -275,36 +276,36 @@ export function buildThread(
   };
 
   const rendered: ThreadView = { add, drawImages, drawAttach, input, send, attach, error, status };
-  draft.view = rendered;
+  state.view = rendered;
   drawImages();
-  showSending(rendered, draft.sending === true);
+  showSending(rendered, state.sending === true);
 
   if (attach && picker) {
     const addImages = async (files: readonly File[]): Promise<void> => {
-      if (draft.sending || !files.length) return;
-      const room = MAX_COMMENT_ATTACHMENTS - (draft.images?.length ?? 0) - (draft.encoding ?? 0);
+      if (state.sending || !files.length) return;
+      const room = MAX_COMMENT_ATTACHMENTS - state.images.length - state.encoding;
       const limitMsg = tWithParams(t, "comments.imageLimit", { max: MAX_COMMENT_ATTACHMENTS });
-      const view = currentView();
+      const view = state.view;
       setText(view.error, "");
       if (imagesFull()) return setText(view.error, t("comments.imagesFull"));
       if (room <= 0) return setText(view.error, limitMsg);
       const taken = files.slice(0, room);
-      const before = draft.images?.length ?? 0;
-      draft.encoding = (draft.encoding ?? 0) + taken.length;
+      const before = state.images.length;
+      state.encoding += taken.length;
       view.drawImages();
       setText(view.status, t("comments.imagePreparing"));
       let failure = files.length > room ? limitMsg : "";
       for (const file of taken) {
         try {
-          draft.images = [...(draft.images ?? []), await encodeCommentImage(file, codec)];
+          state.images = [...state.images, await encodeCommentImage(file, codec)];
         } catch (cause) {
           failure = t(`comments.imageError.${cause instanceof CommentImageError ? cause.reason : "decode"}`);
         } finally {
-          draft.encoding = Math.max(0, (draft.encoding ?? 1) - 1);
+          state.encoding = Math.max(0, state.encoding - 1);
         }
       }
-      const cur = currentView();
-      const count = draft.images?.length ?? 0;
+      const cur = state.view;
+      const count = state.images.length;
       cur.drawImages();
       setText(cur.error, failure);
       setText(
@@ -336,30 +337,30 @@ export function buildThread(
     root.addEventListener("drop", (e) => {
       if (!e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
-      if (draft.sending) return;
+      if (state.sending) return;
       const dropped = imageFilesOf(e.dataTransfer);
-      if (!dropped.length) return setText(currentView().error, t("comments.imageError.type"));
+      if (!dropped.length) return setText(state.view.error, t("comments.imageError.type"));
       void addImages(dropped);
     });
   }
 
   const submit = async (): Promise<void> => {
-    draft.text = input.value;
-    const body = draft.text.trim();
-    const images = [...(draft.images ?? [])];
-    if (draft.sending) return;
-    if ((draft.encoding ?? 0) > 0) return setText((draft.view ?? rendered).status, t("comments.imagePreparing"));
+    state.text = input.value;
+    const body = state.text.trim();
+    const images = [...state.images];
+    if (state.sending) return;
+    if (state.encoding > 0) return setText(state.view.status, t("comments.imagePreparing"));
     if (!body) {
-      if (images.length > 0) setText((draft.view ?? rendered).error, t("comments.needsText"));
+      if (images.length > 0) setText(state.view.error, t("comments.needsText"));
       return;
     }
-    const prev = draft.sent;
+    const prev = state.sent;
     const sameDraft =
       prev?.body === body && prev.images.length === images.length && prev.images.every((img, i) => img === images[i]);
     const sent = sameDraft ? prev : { body, images, clientId: newClientId() };
-    draft.sent = sent;
+    state.sent = sent;
     const { clientId } = sent;
-    draft.sending = true;
+    state.sending = true;
     setText(error, "");
     showSending(rendered, true);
     let failed = "";
@@ -373,17 +374,17 @@ export function buildThread(
         full && images.length > 0 && drawn.filter((c) => c.authorRole === "client").length < MAX_COMMENTS_PER_FEEDBACK;
       failed = t(imagesOnly ? "comments.imagesFull" : full ? "comments.full" : "comments.error");
     }
-    draft.sending = false;
+    state.sending = false;
     // The thread may have been drawn again meanwhile: settle the one on screen.
-    const view = draft.view ?? rendered;
+    const view = state.view;
     showSending(view, false);
     // On failure the text stays in the field for another try.
     setText(view.error, failed);
     if (comment) {
       view.add(comment);
-      view.input.value = draft.text = "";
-      draft.images = [];
-      draft.sent = undefined;
+      view.input.value = state.text = "";
+      state.images = [];
+      state.sent = undefined;
       view.drawImages();
     }
   };

@@ -443,6 +443,9 @@ describe("buildThread — images", () => {
     const clickSpy = vi.spyOn(picker, "click");
     m.attach()!.click();
     expect(clickSpy).toHaveBeenCalledTimes(1);
+    await m.pick();
+    await m.paste([]);
+    expect(m.pending()).toHaveLength(0);
 
     const dragNoFiles = new Event("dragover", { cancelable: true }) as DragEvent;
     Object.defineProperty(dragNoFiles, "dataTransfer", { value: { types: ["text/plain"], dropEffect: "" } });
