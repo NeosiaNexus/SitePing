@@ -1999,7 +1999,15 @@ for (const dialect of dialects) {
         }
         const kept = await store.addComment(feedback.id, commentInput());
         await database.setCommentAttachmentsAsApplication(kept.id, ["plain"]);
+        const odd = await store.addComment(feedback.id, commentInput());
+        await database.setCommentAttachmentsAsApplication(odd.id, { a: "b" });
+        // An uploaded image discarded beside them: the reference lookup scans those rows too.
+        const pictured1 = await store.addComment(feedback.id, pictured());
 
+        await store.deleteComment(feedback.id, pictured1.id);
+        expect(deletions).toEqual(pictured1.attachments?.map((attachment) => attachment.url));
+
+        deletions.length = 0;
         await store.deleteFeedback(feedback.id);
         expect(deletions).toEqual([]);
       });

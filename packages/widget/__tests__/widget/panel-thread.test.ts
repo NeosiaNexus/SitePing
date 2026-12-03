@@ -480,7 +480,12 @@ describe("buildThread — images", () => {
     const { input, pending } = attachMount();
     const sheet = new Event("paste", { cancelable: true }) as ClipboardEvent;
     Object.defineProperty(sheet, "clipboardData", {
-      value: { files: [image("cells")], items: [], getData: (type: string) => (type === "text/plain" ? "A1\tB1" : "") },
+      value: {
+        files: [image("cells")],
+        items: [],
+        // One spreadsheet cell holding a URL: copied with a line break after it.
+        getData: (type: string) => (type === "text/plain" ? "https://acme.example/pricing\r\n" : ""),
+      },
     });
 
     input()!.dispatchEvent(sheet);

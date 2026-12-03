@@ -68,7 +68,7 @@ interface ThreadView {
 
 /**
  * Show a send in flight on a render: the field read-only, Send busy (a CSS
- * spinner), the image controls inert (`drawImages` decides them, from the
+ * spinner), the image controls inert (`drawAttach` decides them, from the
  * draft). Read-only and `aria-disabled` rather than disabled: a disabled
  * control drops the keyboard focus, and the identity prompt could not hand
  * it back on close.
@@ -142,7 +142,8 @@ function buildCommentImages(comment: CommentResponse, t: TFunction): HTMLElement
 function isPastedText(text: string): boolean {
   const value = text.trim();
   if (!value) return false;
-  if (/[\r\n\t]/.test(value)) return true;
+  // Before the trim: a spreadsheet copies even one cell with a line break after it.
+  if (/[\r\n\t]/.test(text)) return true;
   return !/^(https?:\/\/\S+|[^/\\]+\.(png|jpe?g|webp|gif|heic|heif|bmp|tiff?))$/i.test(value);
 }
 
