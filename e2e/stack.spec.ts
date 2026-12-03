@@ -353,7 +353,7 @@ test.describe("Discussion thread across the widget and the inbox", () => {
       const shadow = document.querySelector("siteping-widget")?.shadowRoot;
       const input = shadow?.querySelector<HTMLTextAreaElement>(".sp-detail textarea");
       if (input) input.value = "  16 px, please  ";
-      shadow?.querySelector<HTMLButtonElement>(".sp-thread-foot button")?.click();
+      shadow?.querySelector<HTMLButtonElement>(".sp-thread-foot .sp-btn-primary")?.click();
     });
     expect((await posted).status()).toBe(201);
     await expect.poll(() => widgetReplies(page)).toEqual([expect.stringContaining("16 px, please")]);
