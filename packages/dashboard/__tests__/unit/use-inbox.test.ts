@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { FeedbackPage, FeedbackRecord, SitepingStore } from "@siteping/core";
-import { SitepingValidationError, StoreNotFoundError } from "@siteping/core";
+import { buildCommentRecord, SitepingValidationError, StoreNotFoundError } from "@siteping/core";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { InboxRecord, InboxSource } from "../../src/types.js";
@@ -1795,13 +1795,8 @@ describe("useSitepingInbox — discussion thread", () => {
     const source = makeSource(records);
     let seq = 0;
     return Object.assign(source, {
-      addComment: vi.fn<NonNullable<InboxSource["addComment"]>>(
-        async (feedbackId, _projectName, { attachments: _images, ...input }) => ({
-          id: `c-${++seq}`,
-          feedbackId,
-          ...input,
-          createdAt: new Date("2026-07-21T09:00:00Z"),
-        }),
+      addComment: vi.fn<NonNullable<InboxSource["addComment"]>>(async (feedbackId, _projectName, input) =>
+        buildCommentRecord(input, { id: `c-${++seq}`, feedbackId, now: new Date("2026-07-21T09:00:00Z") }),
       ),
       removeComment: vi.fn<NonNullable<InboxSource["removeComment"]>>(async () => {}),
     });
@@ -2293,13 +2288,8 @@ describe("useSitepingInbox — permissions and readOnly", () => {
 
   function threaded(records: InboxRecord[]): InboxSource {
     return Object.assign(makeSource(records), {
-      addComment: vi.fn<NonNullable<InboxSource["addComment"]>>(
-        async (feedbackId, _projectName, { attachments: _images, ...input }) => ({
-          id: "c-new",
-          feedbackId,
-          ...input,
-          createdAt: new Date("2026-07-21T09:00:00Z"),
-        }),
+      addComment: vi.fn<NonNullable<InboxSource["addComment"]>>(async (feedbackId, _projectName, input) =>
+        buildCommentRecord(input, { id: "c-new", feedbackId, now: new Date("2026-07-21T09:00:00Z") }),
       ),
       removeComment: vi.fn<NonNullable<InboxSource["removeComment"]>>(),
     });

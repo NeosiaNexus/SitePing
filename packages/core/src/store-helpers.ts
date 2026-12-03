@@ -31,10 +31,10 @@ import type {
   SitepingStore,
 } from "./types.js";
 import {
+  commentLimitError,
   MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
   MAX_COMMENTS_PER_FEEDBACK,
   StoreDuplicateError,
-  StoreLimitError,
   StoreNotFoundError,
 } from "./types.js";
 
@@ -76,12 +76,7 @@ export function buildAnnotationRecord(
   };
 }
 
-/**
- * Build a persisted `CommentRecord` from its create input — stamps identity,
- * thread and timestamp. Its images are the store's to persist: the record
- * holds `ctx.attachments` when given (`null` for none), and no
- * `attachments` key otherwise.
- */
+/** Build a persisted `CommentRecord` from its create input — stamps identity, thread, timestamp, and optional `attachments`. */
 export function buildCommentRecord(
   input: CommentCreateInput,
   ctx: { id: string; feedbackId: string; now?: Date; attachments?: CommentAttachment[] | null },
@@ -177,13 +172,7 @@ export interface CollectionStoreBackend {
    * gains them — over storage never written for them — on an engine update.
    */
   comments?: boolean | undefined;
-  /**
-   * With `comments`, keep the images of a reply too (`commentAttachments`):
-   * inline, as the data URLs themselves on `CommentRecord.attachments`, and
-   * bounded by `MAX_ATTACHED_COMMENTS_PER_FEEDBACK`. Opt in once `persist`
-   * can hold them — up to `COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH` characters
-   * a reply: a write it cannot hold fails, and the reply is not stored.
-   */
+  /** With `comments`, persist reply images inline as data URLs on `CommentRecord.attachments`. */
   commentAttachments?: boolean | undefined;
 }
 
@@ -370,7 +359,7 @@ export function createCollectionStore(
         data.authorRole === "client" &&
         thread.filter((c) => c.authorRole === "client").length >= MAX_COMMENTS_PER_FEEDBACK
       ) {
-        throw new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
+        throw commentLimitError();
       }
 
       const images = backend.commentAttachments ? (data.attachments ?? []) : [];
@@ -380,10 +369,7 @@ export function createCollectionStore(
         thread.filter((c) => c.authorRole === "client" && (c.attachments?.length ?? 0) > 0).length >=
           MAX_ATTACHED_COMMENTS_PER_FEEDBACK
       ) {
-        throw new StoreLimitError(
-          `A thread holds at most ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK} client comments with attachments`,
-          { limit: "attachedComments" },
-        );
+        throw commentLimitError("attachedComments");
       }
 
       const comment = buildCommentRecord(data, {

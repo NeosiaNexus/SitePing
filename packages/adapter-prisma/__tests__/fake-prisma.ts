@@ -108,21 +108,14 @@ export function foldLikeMysql(name: string): string {
   return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ +$/, "");
 }
 
-/** The JSON columns of the Siteping models. */
-const JSON_FIELDS: ReadonlySet<string> = new Set(["screenshotRegion", "diagnostics", "attachments"]);
-
-/**
- * Prisma refuses a plain `null` — bare, `{ not: null }` or `{ equals: null }`
- * — on a JSON column: it takes `Prisma.DbNull` / `Prisma.JsonNull` only.
- */
+const JSON_FIELDS = new Set(["screenshotRegion", "diagnostics", "attachments"]);
 function refuseJsonNullFilter(where: Where): void {
   for (const [key, cond] of Object.entries(where)) {
-    if (!JSON_FIELDS.has(key)) continue;
-    const isNullFilter =
-      cond === null ||
-      (typeof cond === "object" &&
-        (("not" in cond && cond.not === null) || ("equals" in cond && cond.equals === null)));
-    if (isNullFilter) {
+    const obj = cond as { not?: unknown; equals?: unknown } | null;
+    if (
+      JSON_FIELDS.has(key) &&
+      (cond === null || (typeof cond === "object" && (obj?.not === null || obj?.equals === null)))
+    ) {
       throw new Error(`PrismaClientValidationError: Argument \`${key}\` must not be null — use Prisma.DbNull`);
     }
   }
@@ -164,16 +157,11 @@ export class FakeCommentDelegate {
   rows: CommentRecord[] = [];
   private seq = 0;
 
-  /**
-   * `attachments`: whether the model has the `attachments` column — a client
-   * generated before it refuses the key in a write or a `select`.
-   */
   constructor(
     private readonly feedbackExists: (id: string) => boolean,
     readonly attachments = true,
   ) {}
 
-  /** Prisma's refusal of a field the generated client does not know. */
   private refuseUnknown(fields: object | undefined): void {
     if (!this.attachments && fields && "attachments" in fields) {
       throw new Error("PrismaClientValidationError: Unknown argument `attachments`");
@@ -206,25 +194,20 @@ export class FakeCommentDelegate {
     where,
     orderBy,
     select,
-    take,
   }: {
     where: Where;
     orderBy?: OrderBy | OrderBy[];
     select?: Record<string, boolean>;
-    take?: number;
   }): Promise<unknown[]> {
     refuseUnstorableText(where);
     refuseJsonNullFilter(where);
     this.refuseUnknown(where);
     this.refuseUnknown(select);
-    let found = this.rows.filter((r) => matches(r, where));
-    if (!orderBy) found.reverse();
-    else {
-      const clauses = Array.isArray(orderBy) ? orderBy : [orderBy];
-      found.sort((a, b) => compareRows(a, b, clauses));
-    }
-    if (take !== undefined) found = found.slice(0, take);
-    return found.map((row) => pick(row, select));
+    const found = this.rows.filter((r) => matches(r, where));
+    const orderedRows = !orderBy
+      ? found.reverse()
+      : found.sort((a, b) => compareRows(a, b, Array.isArray(orderBy) ? orderBy : [orderBy]));
+    return orderedRows.map((row) => pick(row, select));
   }
 
   async findUnique({ where }: { where: { clientId: string } }): Promise<CommentRecord | null> {
@@ -410,19 +393,6 @@ export class FakeFeedbackDelegate {
   }
 }
 
-/** The part of Prisma's runtime data model `PrismaStore` reads: the fields of each model. */
-interface FakeRuntimeDataModel {
-  models: Record<string, { fields: { name: string }[] }>;
-}
-
-/**
- * A `SitepingPrismaClient` backed by fresh fake delegates — without the
- * comment model when `comments: false`, like a client generated from a schema
- * synced before threads, without the comment `attachments` column when
- * `commentAttachments: false` (synced before images), without the runtime
- * data model a store detects that column from when `dataModel: false`, and
- * comparing project names like MySQL with `mysqlCollation: true`.
- */
 export function fakePrisma({
   comments = true,
   commentAttachments = true,
@@ -436,29 +406,20 @@ export function fakePrisma({
 } = {}): SitepingPrismaClient & {
   sitepingFeedback: FakeFeedbackDelegate;
   sitepingComment?: FakeCommentDelegate;
-  _runtimeDataModel?: FakeRuntimeDataModel;
+  _runtimeDataModel?: { models: Record<string, { fields: { name: string }[] }> };
 } {
   const sitepingFeedback = new FakeFeedbackDelegate();
   if (mysqlCollation) sitepingFeedback.foldProjectName = foldLikeMysql;
   if (!comments) return { sitepingFeedback };
   const sitepingComment = new FakeCommentDelegate((id) => sitepingFeedback.exists(id), commentAttachments);
   sitepingFeedback.comments = sitepingComment;
-  const commentFields = [
-    "id",
-    "feedbackId",
-    "body",
-    "authorName",
-    "authorEmail",
-    "authorRole",
-    "clientId",
-    "createdAt",
-  ];
-  if (commentAttachments) commentFields.push("attachments");
   return {
     sitepingFeedback,
     sitepingComment,
     ...(dataModel && {
-      _runtimeDataModel: { models: { SitepingComment: { fields: commentFields.map((name) => ({ name })) } } },
+      _runtimeDataModel: {
+        models: { SitepingComment: { fields: commentAttachments ? [{ name: "attachments" }] : [] } },
+      },
     }),
   };
 }

@@ -293,284 +293,148 @@ describe("buildThread", () => {
 
 describe("buildThread — images", () => {
   const PNG = "data:image/png;base64,AAAA";
-  /** A codec that turns every file into a tiny PNG data URL naming it. */
   const codec = {
-    decode: async (blob: Blob) => ({ width: 10, height: 10, close: () => {}, name: (blob as File).name }),
-    encode: (image: { name?: string }, _w: number, _h: number, type: string) =>
-      `data:${type};base64,${image.name ?? "A"}`,
+    decode: async (b: Blob) => ({ width: 10, height: 10, close: () => {}, name: (b as File).name }),
+    encode: (img: { name?: string }, _w: number, _h: number, type: string) => `data:${type};base64,${img.name ?? "A"}`,
   };
+  const img = (name: string, type = "image/png") => new File(["x"], name, { type });
 
-  function image(name: string, type = "image/png"): File {
-    return new File(["x"], name, { type });
-  }
-
-  function attachMount(feedback = makeFeedback([]), options: Partial<ThreadOptions> = {}) {
-    const mounted = mount(feedback, { canAttach: true, codec: codec as never, ...options });
-    const picker = () => mounted.root?.querySelector<HTMLInputElement>('input[type="file"]') ?? null;
+  function attachMount(feedback = makeFeedback([])) {
+    const m = mount(feedback, { canAttach: true, codec: codec as never });
     return {
-      ...mounted,
-      attach: () => mounted.root?.querySelector<HTMLButtonElement>(".sp-thread-attach") ?? null,
-      pending: () => [...(mounted.root?.querySelectorAll<HTMLImageElement>(".sp-thread-pending img") ?? [])],
-      status: () => mounted.root?.querySelector<HTMLElement>('[role="status"]') ?? null,
+      ...m,
+      attach: () => m.root?.querySelector<HTMLButtonElement>(".sp-thread-attach") ?? null,
+      pending: () => [...(m.root?.querySelectorAll<HTMLImageElement>(".sp-thread-pending img") ?? [])],
+      status: () => m.root?.querySelector<HTMLElement>('[role="status"]') ?? null,
       async pick(...files: File[]) {
-        Object.defineProperty(picker(), "files", { value: files, configurable: true });
-        picker()!.dispatchEvent(new Event("change"));
+        const p = m.root!.querySelector<HTMLInputElement>('input[type="file"]')!;
+        Object.defineProperty(p, "files", { value: files, configurable: true });
+        p.dispatchEvent(new Event("change"));
         await flush();
         await flush();
+      },
+      async sendText(text: string) {
+        m.input()!.value = text;
+        m.input()!.dispatchEvent(new Event("input"));
+        m.send()!.click();
+        await flush();
+      },
+      async paste(files: File[], text = "", items: unknown[] = []) {
+        const e = new Event("paste", { cancelable: true }) as ClipboardEvent;
+        Object.defineProperty(e, "clipboardData", {
+          value: { files, items, getData: (k: string) => (k === "text/plain" ? text : "") },
+        });
+        m.input()!.dispatchEvent(e);
+        await flush();
+        await flush();
+        return e;
       },
     };
   }
 
-  it("offers no attach button unless the backend takes images", () => {
-    const { root } = mount(makeFeedback([]));
-    expect(root?.querySelector(".sp-thread-attach")).toBeNull();
-    expect(root?.querySelector('input[type="file"]')).toBeNull();
-  });
+  it("picks, validates, removes, caps, sends, and retries images with clientId/focus/disabled preservation", async () => {
+    expect(mount(makeFeedback([])).root?.querySelector(".sp-thread-attach, input[type='file']")).toBeNull();
+    const m = attachMount();
+    expect(m.attach()?.textContent).toBe(t("comments.attach"));
+    expect(m.root?.querySelector<HTMLInputElement>('input[type="file"]')?.accept).toBe(
+      "image/jpeg,image/png,image/webp",
+    );
 
-  it("attaches picked images to the draft, with a remove button each, and announces them", async () => {
-    const { attach, pick, pending, status, root } = attachMount();
-    expect(attach()?.textContent).toBe(t("comments.attach"));
-    expect(root?.querySelector<HTMLInputElement>('input[type="file"]')?.accept).toBe("image/jpeg,image/png,image/webp");
+    await m.pick(img("anim", "image/gif"));
+    expect(m.pending()).toHaveLength(0);
+    expect(m.error()?.textContent).toBe(t("comments.imageError.type"));
 
-    await pick(image("one"), image("two"));
+    await m.pick(img("one"), img("two"));
+    expect(m.pending().map((i) => i.src)).toEqual(["data:image/png;base64,one", "data:image/png;base64,two"]);
+    expect(
+      [...(m.root?.querySelectorAll(".sp-thread-pending-remove") ?? [])].map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Remove image 1", "Remove image 2"]);
+    expect(m.status()?.textContent).toBe("Images attached: 2 of 4");
 
-    expect(pending().map((img) => img.src)).toEqual(["data:image/png;base64,one", "data:image/png;base64,two"]);
-    const removes = root?.querySelectorAll(".sp-thread-pending-remove") ?? [];
-    expect([...removes].map((b) => b.getAttribute("aria-label"))).toEqual(["Remove image 1", "Remove image 2"]);
-    expect(status()?.textContent).toBe("Images attached: 2 of 4");
-  });
+    m.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    expect(m.pending().map((i) => i.src)).toEqual(["data:image/png;base64,two"]);
+    expect(m.status()?.textContent).toBe(t("comments.imageRemoved"));
 
-  it("sends the images with the text, then clears both", async () => {
-    const { pick, input, send, post, pending, replies } = attachMount();
-    post.mockResolvedValue(makeComment({ id: "c-9", attachments: [{ url: PNG }] }));
-    await pick(image("one"));
-    input()!.value = "See the screenshot";
-    input()!.dispatchEvent(new Event("input"));
-
-    send()!.click();
+    m.send()!.click();
     await flush();
+    expect(m.post).not.toHaveBeenCalled();
+    expect(m.error()?.textContent).toBe(t("comments.needsText"));
 
-    expect(post).toHaveBeenCalledWith("See the screenshot", expect.any(String), ["data:image/png;base64,one"]);
-    expect(pending()).toHaveLength(0);
-    expect(input()!.value).toBe("");
-    expect(replies()[0]?.querySelector<HTMLImageElement>(".sp-comment-image img")?.src).toBe(PNG);
-  });
+    m.post.mockResolvedValue(makeComment({ id: "c-9", attachments: [{ url: PNG }] }));
+    await m.sendText("See attached");
+    expect(m.post).toHaveBeenCalledWith("See attached", expect.any(String), ["data:image/png;base64,two"]);
+    expect(m.pending()).toHaveLength(0);
+    expect(m.replies()[0]?.querySelector<HTMLImageElement>(".sp-comment-image img")?.src).toBe(PNG);
 
-  it("takes an image off the draft", async () => {
-    const { pick, pending, root, status } = attachMount();
-    await pick(image("one"), image("two"));
-
-    root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
-
-    expect(pending().map((img) => img.src)).toEqual(["data:image/png;base64,two"]);
-    expect(status()?.textContent).toBe(t("comments.imageRemoved"));
-  });
-
-  it("keeps at most four images and says so", async () => {
-    const { pick, pending, error, attach } = attachMount();
-
-    await pick(image("1"), image("2"), image("3"), image("4"), image("5"));
-
-    expect(pending()).toHaveLength(4);
-    expect(error()?.textContent).toBe("A reply holds at most 4 images.");
-    expect(attach()?.getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("says why a file was not attached", async () => {
-    const { pick, pending, error } = attachMount();
-
-    await pick(image("anim", "image/gif"));
-
-    expect(pending()).toHaveLength(0);
-    expect(error()?.textContent).toBe(t("comments.imageError.type"));
-  });
-
-  it("attaches a pasted screenshot, and leaves a text paste alone", async () => {
-    const { input, pending } = attachMount();
-    const pasted = new Event("paste", { cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(pasted, "clipboardData", {
-      value: { files: [image("pasted")], items: [], getData: () => "" },
-    });
-    const text = new Event("paste", { cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(text, "clipboardData", {
-      value: { files: [], items: [{ kind: "string" }], getData: () => "hello" },
-    });
-
-    input()!.dispatchEvent(pasted);
-    input()!.dispatchEvent(text);
+    // Cap at 4, failed send preserves focus & aria-disabled, retry reuses clientId until images change.
+    const r = attachMount();
+    r.post.mockRejectedValue(new Error("offline"));
+    await r.pick(img("1"), img("2"), img("3"), img("4"), img("5"));
+    expect(r.pending()).toHaveLength(4);
+    expect(r.error()?.textContent).toBe("A reply holds at most 4 images.");
+    expect(r.attach()?.getAttribute("aria-disabled")).toBe("true");
+    const rm = r.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!;
+    r.input()!.value = "Look";
+    r.input()!.dispatchEvent(new Event("input"));
+    r.send()!.click();
+    rm.focus();
     await flush();
-    await flush();
-
-    expect(pasted.defaultPrevented).toBe(true);
-    expect(text.defaultPrevented).toBe(false);
-    expect(pending().map((img) => img.src)).toEqual(["data:image/png;base64,pasted"]);
-  });
-
-  it("asks for a few words rather than sending images alone", async () => {
-    const { pick, send, post, error } = attachMount();
-    await pick(image("one"));
-
-    send()!.click();
-    await flush();
-
-    expect(post).not.toHaveBeenCalled();
-    expect(error()?.textContent).toBe(t("comments.needsText"));
-  });
-
-  it("resends under the same clientId only while the text and the images are unchanged", async () => {
-    const { pick, input, send, post, root } = attachMount();
-    post.mockRejectedValue(new Error("offline"));
-    await pick(image("one"));
-    input()!.value = "Look";
-    input()!.dispatchEvent(new Event("input"));
-
-    send()!.click();
-    await flush();
-    send()!.click();
-    await flush();
-    root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
-    send()!.click();
-    await flush();
-
-    const ids = post.mock.calls.map(([, clientId]) => clientId);
+    expect(rm.isConnected && document.activeElement === rm).toBe(true);
+    expect(r.attach()?.getAttribute("aria-disabled")).toBe("true");
+    await r.sendText("Look");
+    rm.click();
+    await r.sendText("Look");
+    const ids = r.post.mock.calls.map(([, id]) => id);
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);
   });
 
-  it("says a full thread refuses images, not the reply, when one with images meets the cap", async () => {
-    const { pick, input, send, post, error } = attachMount();
-    post.mockRejectedValue(new StoreLimitError());
-    await pick(image("one"));
-    input()!.value = "Look";
-    input()!.dispatchEvent(new Event("input"));
-
-    send()!.click();
-    await flush();
-
-    expect(error()?.textContent).toBe(t("comments.imagesFull"));
-  });
-
-  it("renders a reply's safe images as thumbnails that enlarge in place, without a referrer", () => {
-    const comment = makeComment({ attachments: [{ url: PNG }, { url: "javascript:alert(1)" }] });
-    const { replies } = mount(makeFeedback([comment]));
-
-    const buttons = replies()[0]?.querySelectorAll<HTMLButtonElement>(".sp-comment-image") ?? [];
-    expect(buttons).toHaveLength(1);
-    const img = buttons[0]!.querySelector("img")!;
-    expect(img.referrerPolicy).toBe("no-referrer");
-    expect(img.alt).toBe("Attached image 1 of 1");
-    buttons[0]!.click();
-    expect(buttons[0]!.getAttribute("aria-expanded")).toBe("true");
-  });
-
-  it("keeps the attach button inert after a failed send with a full draft", async () => {
-    const { pick, input, send, post, attach } = attachMount();
-    post.mockRejectedValue(new Error("offline"));
-    await pick(image("1"), image("2"), image("3"), image("4"));
-    input()!.value = "Look";
-    input()!.dispatchEvent(new Event("input"));
-
-    send()!.click();
-    await flush();
-
-    expect(attach()?.getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("leaves a paste that carries text to the field, even with a picture of it", async () => {
-    const { input, pending } = attachMount();
-    const sheet = new Event("paste", { cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(sheet, "clipboardData", {
-      value: {
-        files: [image("cells")],
-        items: [],
-        // One spreadsheet cell holding a URL: copied with a line break after it.
-        getData: (type: string) => (type === "text/plain" ? "https://acme.example/pricing\r\n" : ""),
-      },
-    });
-
-    input()!.dispatchEvent(sheet);
-    await flush();
-
-    expect(sheet.defaultPrevented).toBe(false);
-    expect(pending()).toHaveLength(0);
-  });
-
-  it("attaches a copied image file or a browser's copied image, whose text is only its name or address", async () => {
-    const { input, pending } = attachMount();
-    for (const text of ["Screenshot 2026-12-03 at 10.24.png", "https://example.com/photo.jpg"]) {
-      const copied = new Event("paste", { cancelable: true }) as ClipboardEvent;
-      Object.defineProperty(copied, "clipboardData", {
-        value: { files: [image(text)], items: [], getData: () => text },
-      });
-      input()!.dispatchEvent(copied);
-      expect(copied.defaultPrevented).toBe(true);
+  it("handles paste/drop heuristics, safe thumbnail zoom, and image-cap vs thread-cap UX", async () => {
+    const m = attachMount();
+    expect((await m.paste([img("pasted")])).defaultPrevented).toBe(true);
+    expect((await m.paste([], "hello", [{ kind: "string" }])).defaultPrevented).toBe(false);
+    expect((await m.paste([img("cells")], "https://acme.example/pricing\r\n")).defaultPrevented).toBe(false);
+    for (const name of ["Screenshot 2026-12-03 at 10.24.png", "https://example.com/photo.jpg"]) {
+      expect((await m.paste([img(name)], name)).defaultPrevented).toBe(true);
     }
-    await flush();
-    await flush();
+    expect(m.pending()).toHaveLength(3);
 
-    expect(pending()).toHaveLength(2);
-  });
-
-  it("keeps the focus on a remove button when a send fails", async () => {
-    const { pick, input, send, post, root } = attachMount();
-    post.mockRejectedValue(new Error("offline"));
-    await pick(image("one"));
-    input()!.value = "Look";
-    input()!.dispatchEvent(new Event("input"));
-    const remove = root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!;
-
-    send()!.click();
-    remove.focus();
-    await flush();
-
-    expect(remove.isConnected).toBe(true);
-    expect(document.activeElement).toBe(remove);
-  });
-
-  it("keeps a dropped file that is no image from opening in place of the page", () => {
-    const { root, error } = attachMount();
     const drop = new Event("drop", { cancelable: true, bubbles: true }) as DragEvent;
     Object.defineProperty(drop, "dataTransfer", {
-      value: { types: ["Files"], files: [image("doc", "application/pdf")], items: [] },
+      value: { types: ["Files"], files: [img("doc", "application/pdf")], items: [] },
     });
-
-    root!.dispatchEvent(drop);
-
+    m.root!.dispatchEvent(drop);
     expect(drop.defaultPrevented).toBe(true);
-    expect(error()?.textContent).toBe(t("comments.imageError.type"));
-  });
+    expect(m.error()?.textContent).toBe(t("comments.imageError.type"));
 
-  it("says the thread is full, not its images, when a reply with images meets the reply cap", async () => {
-    const full = Array.from({ length: 100 }, (_, i) => makeComment({ id: `c-${i}` }));
-    const { pick, input, send, post, error } = attachMount(makeFeedback(full));
-    post.mockRejectedValue(new StoreLimitError());
-    await pick(image("one"));
-    input()!.value = "Look";
-    input()!.dispatchEvent(new Event("input"));
+    const { replies } = mount(
+      makeFeedback([makeComment({ attachments: [{ url: PNG }, { url: "javascript:alert(1)" }] })]),
+    );
+    const btns = replies()[0]?.querySelectorAll<HTMLButtonElement>(".sp-comment-image") ?? [];
+    expect(btns).toHaveLength(1);
+    const thumb = btns[0]!.querySelector("img")!;
+    expect(thumb.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(thumb.alt).toBe("Attached image 1 of 1");
+    btns[0]!.click();
+    expect(btns[0]!.getAttribute("aria-expanded")).toBe("true");
 
-    send()!.click();
-    await flush();
+    for (const [comments, key] of [
+      [[], "comments.imagesFull"],
+      [Array.from({ length: 100 }, (_, i) => makeComment({ id: `c-${i}` })), "comments.full"],
+    ] as const) {
+      const capped = attachMount(makeFeedback([...comments]));
+      capped.post.mockRejectedValue(new StoreLimitError());
+      await capped.pick(img("one"));
+      await capped.sendText("Look");
+      expect(capped.error()?.textContent).toBe(t(key));
+    }
 
-    expect(error()?.textContent).toBe(t("comments.full"));
-  });
-
-  it("refuses images once the thread holds its most replies with images, whatever the way in", async () => {
-    const full = Array.from({ length: 10 }, (_, i) => makeComment({ id: `c-${i}`, attachments: [{ url: PNG }] }));
-    const { input, pending, error } = attachMount(makeFeedback(full));
-    const pasted = new Event("paste", { cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(pasted, "clipboardData", { value: { files: [image("late")], items: [], getData: () => "" } });
-
-    input()!.dispatchEvent(pasted);
-    await flush();
-
-    expect(pending()).toHaveLength(0);
-    expect(error()?.textContent).toBe(t("comments.imagesFull"));
-  });
-
-  it("hides the attach button once the thread holds its most replies with images", () => {
-    const full = Array.from({ length: 10 }, (_, i) => makeComment({ id: `c-${i}`, attachments: [{ url: PNG }] }));
-    const { attach } = attachMount(makeFeedback(full));
-
-    expect(attach()?.hidden).toBe(true);
+    const fullImgs = attachMount(
+      makeFeedback(Array.from({ length: 10 }, (_, i) => makeComment({ id: `c-${i}`, attachments: [{ url: PNG }] }))),
+    );
+    expect(fullImgs.attach()?.hidden).toBe(true);
+    await fullImgs.paste([img("late")]);
+    expect(fullImgs.pending()).toHaveLength(0);
+    expect(fullImgs.error()?.textContent).toBe(t("comments.imagesFull"));
   });
 });

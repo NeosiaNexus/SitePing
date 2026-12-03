@@ -1088,31 +1088,13 @@ export const INBOX_CSS = `
   resize: vertical;
 }
 .spd-thread-input::placeholder { color: var(--spd-text-3); }
-.spd-comment-images {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 6px 0 2px;
-  padding: 0;
-  list-style: none;
-}
+.spd-comment-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; padding: 0; list-style: none; }
 .spd-comment-image {
-  display: block;
-  padding: 0;
-  border: 1px solid var(--spd-border-strong);
-  border-radius: var(--spd-radius-sm);
-  background: var(--spd-raised);
-  overflow: hidden;
-  cursor: zoom-in;
+  display: block; padding: 0; border: 1px solid var(--spd-border-strong);
+  border-radius: var(--spd-radius-sm); background: var(--spd-raised); overflow: hidden; cursor: zoom-in;
 }
-.spd-comment-image img {
-  display: block;
-  width: 72px;
-  height: 72px;
-  object-fit: cover;
-}
+.spd-comment-image img { display: block; width: 72px; height: 72px; object-fit: cover; }
 .spd-comment-image:focus-visible { outline: 2px solid var(--spd-accent-bright); outline-offset: 2px; }
-/* A zoomed image takes the reply's whole width, scrolling past its cap like the evidence card. */
 .spd-comment-image-zoomed { flex-basis: 100%; }
 .spd-comment-image-zoomed .spd-comment-image { width: 100%; max-height: 420px; overflow: auto; cursor: zoom-out; }
 .spd-comment-image-zoomed .spd-comment-image img { width: 100%; height: auto; object-fit: contain; }

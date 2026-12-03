@@ -1,11 +1,11 @@
 import {
   buildCommentRecord,
   buildFeedbackRecord,
-  type CommentAttachment,
   type CommentCreateInput,
   type CommentCreateOutcome,
   type CommentRecord,
   clampPagination,
+  commentLimitError,
   type FeedbackCreateInput,
   type FeedbackCreateOutcome,
   type FeedbackPage,
@@ -24,13 +24,13 @@ import {
   type SitepingStore,
   type SitepingWarnLogger,
   StoreDuplicateError,
-  StoreLimitError,
   StoreNotFoundError,
   StorePersistenceError,
   screenshotMimeType,
   settleWithConcurrencyLimit,
   toStorableText,
   toStorableValue,
+  uploadCommentAttachments,
   warnSafely,
 } from "@siteping/core";
 import { PROJECT_DELETE_CHUNK_SIZE } from "../constants/deletes.js";
@@ -43,7 +43,7 @@ import { INLINE_SCREENSHOT_URL_PREFIX, SCREENSHOT_REFERENCE_LOOKUP_BATCH_SIZE } 
 import { withDriverErrors } from "./errors.js";
 import type {
   AnnotationRow,
-  CommentCaps,
+  CommentCounts,
   CommentRow,
   DeleteFeedbacksOptions,
   FeedbackFilter,
@@ -97,8 +97,7 @@ const silentLogger: DrizzleStoreLogger = {
   warn() {},
 };
 
-/** Caps a `client` comment is inserted under. */
-const COMMENT_CAPS: CommentCaps = {
+const COMMENT_CAPS: CommentCounts = {
   comments: MAX_COMMENTS_PER_FEEDBACK,
   attachedComments: MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
 };
@@ -160,14 +159,10 @@ function groupByFeedback<Row extends { feedbackId: string }>(rows: readonly Row[
   return byFeedback;
 }
 
-/**
- * The record of a comment row: a NULL `attachments` column (a reply without
- * images) leaves the key out, as every store without images does — reads
- * and the record `addComment` returns agree.
- */
+/** Omit SQL NULL `attachments` so reads and `addComment` return the same record shape. */
 function toCommentRecord(row: CommentRow): CommentRecord {
-  if (row.attachments !== null && row.attachments !== undefined) return row;
-  const { attachments: _none, ...record } = row;
+  if (row.attachments != null) return row;
+  const { attachments: _, ...record } = row;
   return record;
 }
 
@@ -178,19 +173,12 @@ function isUploadedScreenshotUrl(url: string | null | undefined): url is string 
 
 /**
  * `SitepingStore` over a dialect gateway: ids, timestamps, clientId
- * idempotency, screenshot and comment-image upload/cleanup and the error
- * contract live here, SQL lives in the gateway. Every string a method
- * receives goes through {@link toStorableText} before it reaches the gateway.
- *
- * Comment images (`commentAttachments`) live in the comment table's
- * `attachments` column, which every read selects: add it to an existing
- * database (`ALTER TABLE siteping_comments ADD COLUMN attachments jsonb` on
- * PostgreSQL, `… attachments text` on SQLite / libSQL, or `drizzle-kit
- * generate` / `push`) before deploying a version that has it.
+ * idempotency, screenshot upload/cleanup and the error contract live here,
+ * SQL lives in the gateway. Every string a method receives goes through
+ * {@link toStorableText} before it reaches the gateway.
  * @internal
  */
 export class DrizzleSitepingStore implements DrizzleStore {
-  /** Comments keep their images: uploaded through the `ScreenshotStorage`, or inline without one. */
   readonly commentAttachments = true;
   private readonly gateway: SitepingSqlGateway;
   private readonly screenshotStorage: ScreenshotStorage | undefined;
@@ -348,8 +336,7 @@ export class DrizzleSitepingStore implements DrizzleStore {
 
   /**
    * Delete every feedback of a project. Rows go first, storage second: orphaned
-   * objects are acceptable, rows pointing at deleted screenshots are not. The
-   * images of the deleted threads are cleaned up with the screenshots.
+   * objects are acceptable, rows pointing at deleted screenshots are not.
    *
    * Without a `ScreenshotStorage.delete` hook, one atomic statement (or batch)
    * removes the project and reads nothing back. With one, the removed URLs are
@@ -415,11 +402,8 @@ export class DrizzleSitepingStore implements DrizzleStore {
    *
    * @throws `StoreNotFoundError` when the feedback does not exist, including
    *   when it is deleted while the comment is being inserted.
-   * @throws `StoreLimitError` when a `client` comment meets a thread already
-   *   holding `MAX_COMMENTS_PER_FEEDBACK` of them, or — with images — already
-   *   holding `MAX_ATTACHED_COMMENTS_PER_FEEDBACK` with images.
-   * @throws `StorePersistenceError` when a database call fails, or an image
-   *   upload: nothing is stored, and the images already uploaded are discarded.
+   * @throws `StoreLimitError` when a `client` comment meets a thread already holding `MAX_COMMENTS_PER_FEEDBACK` of them.
+   * @throws `StorePersistenceError` when a database call fails.
    */
   async addComment(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord> {
     return (await this.addCommentIfAbsent(feedbackId, data)).comment;
@@ -429,13 +413,6 @@ export class DrizzleSitepingStore implements DrizzleStore {
    * {@link addComment}, reporting whether this call inserted the comment: the
    * single statement inserts at most one row per `clientId`, so of racing
    * posts exactly one reports `created: true`.
-   *
-   * A comment with images is checked before anything is uploaded: a replayed
-   * `clientId` returns the stored comment, and a missing feedback or a full
-   * thread is refused. The insert checks the caps again, atomically; when it
-   * fails or does not land, this attempt's uploads are discarded — except
-   * those a stored row references (an insert that committed although the
-   * driver reported a failure).
    */
   async addCommentIfAbsent(submittedFeedbackId: string, submitted: CommentCreateInput): Promise<CommentCreateOutcome> {
     const feedbackId = toStorableText(submittedFeedbackId);
@@ -452,22 +429,28 @@ export class DrizzleSitepingStore implements DrizzleStore {
       if (replayed) return { comment: replayed, created: false };
     }
 
-    const id = crypto.randomUUID();
-    const attachments = await this.persistCommentImages(images, { feedbackId, clientId: data.clientId });
-    const comment = buildCommentRecord(data, { id, feedbackId, now: this.now(), attachments });
+    const attachments = await uploadCommentAttachments(images, {
+      feedbackId,
+      storage: this.screenshotStorage,
+      onInline: () => this.warnInlineScreenshots(),
+      onCleanup: (urls) => this.discardScreenshots(urls, identifiers),
+      errorMessage: `${DRIZZLE_STORE_MESSAGE_PREFIX}.addComment failed (feedbackId=${feedbackId} clientId=${data.clientId}): screenshotStorage.upload failed for an attached image`,
+    });
+    const discard = () =>
+      attachments
+        ? this.discardScreenshots(
+            attachments.map((a) => a.url),
+            identifiers,
+          )
+        : Promise.resolve();
+    const comment = buildCommentRecord(data, { id: crypto.randomUUID(), feedbackId, now: this.now(), attachments });
     let inserted: boolean;
     try {
       inserted = await persistMutation("addComment", identifiers, () =>
         this.gateway.insertComment(comment, COMMENT_CAPS),
       );
     } catch (error) {
-      await this.discardCommentImages(attachments, identifiers);
-      // PostgreSQL checks that the feedback exists on the statement's snapshot, and
-      // its foreign key after it: a feedback deleted in between fails the insert
-      // on the foreign key instead of skipping it. When the feedback is gone, that
-      // is a missing feedback; when the lookup fails too, the insert's own failure
-      // stands. Any other failure stands at once: on an unreachable database, a
-      // lookup would only wait for a second driver timeout.
+      await discard();
       if (!isForeignKeyViolation(error)) throw error;
       const feedbackGone = await this.gateway.findProjectName(feedbackId).then(
         (projectName) => projectName === null,
@@ -478,17 +461,13 @@ export class DrizzleSitepingStore implements DrizzleStore {
     }
     if (inserted) return { comment: toCommentRecord(comment), created: true };
 
-    // Nothing written: a replay of the clientId, a missing feedback, or a full
-    // thread. The stored comment of a replay holds its own uploads, so this
-    // attempt's are orphans whatever the lookups below find.
-    await this.discardCommentImages(attachments, identifiers);
+    await discard();
     const replayed = await persistMutation("addComment", identifiers, () =>
       this.gateway.findCommentByClientId(data.clientId),
     );
     if (replayed) return { comment: toCommentRecord(replayed), created: false };
     await persistMutation("addComment", identifiers, () => this.assertCommentFits(feedbackId, data));
-    // The thread had room when checked again: it was full when the insert ran.
-    throw images.length > 0 && data.authorRole === "client" ? attachedCommentsLimit() : clientCommentsLimit();
+    throw commentLimitError(images.length > 0 && data.authorRole === "client" ? "attachedComments" : "comments");
   }
 
   /** Delete one comment, then discard its uploaded images. */
@@ -502,72 +481,14 @@ export class DrizzleSitepingStore implements DrizzleStore {
     await this.discardScreenshots(deleted.attachmentUrls, { feedbackId, commentId });
   }
 
-  /**
-   * Refuse a comment its thread cannot take, before its images are uploaded.
-   *
-   * @throws `StoreNotFoundError` when the feedback does not exist.
-   * @throws `StoreLimitError` when a `client` comment meets a full thread — or,
-   *   with images, one holding `MAX_ATTACHED_COMMENTS_PER_FEEDBACK` with images.
-   */
   private async assertCommentFits(feedbackId: string, data: CommentCreateInput): Promise<void> {
     if ((await this.gateway.findProjectName(feedbackId)) === null) throw new StoreNotFoundError();
     if (data.authorRole !== "client") return;
     const counts = await this.gateway.countClientComments(feedbackId);
-    if (counts.comments >= COMMENT_CAPS.comments) throw clientCommentsLimit();
+    if (counts.comments >= COMMENT_CAPS.comments) throw commentLimitError();
     if ((data.attachments?.length ?? 0) > 0 && counts.attachedComments >= COMMENT_CAPS.attachedComments) {
-      throw attachedCommentsLimit();
+      throw commentLimitError("attachedComments");
     }
-  }
-
-  /**
-   * Value to persist on a comment's `attachments`: `null` without images, the
-   * storage URLs, or the inline data URLs without storage (warned once, like
-   * screenshots). Uploads run concurrently; unlike a feedback's screenshot, a
-   * comment is never stored without the images it was sent.
-   *
-   * @param images - Images submitted with the comment, in order.
-   * @param context - `feedbackId` is the thread uploads go under; `clientId` is only reported in logs.
-   * @throws `StorePersistenceError` when an upload fails, after discarding
-   *   the uploads that succeeded.
-   */
-  private async persistCommentImages(
-    images: ReadonlyArray<{ dataUrl: string }>,
-    context: { feedbackId: string; clientId: string },
-  ): Promise<CommentAttachment[] | null> {
-    if (images.length === 0) return null;
-    const storage = this.screenshotStorage;
-    if (!storage) {
-      this.warnInlineScreenshots();
-      return images.map(({ dataUrl }) => ({ url: dataUrl }));
-    }
-    // Each upload inside its own promise: a hook that throws synchronously settles like a rejection.
-    const results = await Promise.allSettled(
-      images.map(async ({ dataUrl }) =>
-        storage.upload(dataUrl, { feedbackId: context.feedbackId, mimeType: screenshotMimeType(dataUrl) }),
-      ),
-    );
-    const uploaded = results.flatMap((result) => (result.status === "fulfilled" ? [result.value.url] : []));
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure) {
-      await this.discardScreenshots(uploaded, context);
-      throw new StorePersistenceError(
-        `${DRIZZLE_STORE_MESSAGE_PREFIX}.addComment failed (feedbackId=${context.feedbackId} clientId=${context.clientId}): screenshotStorage.upload failed for an attached image`,
-        { cause: failure.reason },
-      );
-    }
-    return uploaded.map((url) => ({ url }));
-  }
-
-  /** Discard the images of a comment attempt that was not stored — those a stored row references are kept. */
-  private async discardCommentImages(
-    attachments: readonly CommentAttachment[] | null,
-    context: Record<string, string>,
-  ): Promise<void> {
-    if (!attachments) return;
-    await this.discardScreenshots(
-      attachments.map((attachment) => attachment.url),
-      context,
-    );
   }
 
   /**
@@ -651,8 +572,8 @@ export class DrizzleSitepingStore implements DrizzleStore {
 
   /**
    * Best-effort cleanup through `ScreenshotStorage.delete` of the screenshots
-   * and comment images no stored feedback or comment references any more;
-   * inline data URLs were never uploaded and are skipped.
+   * no stored feedback references any more; inline data URLs were never
+   * uploaded and are skipped.
    *
    * The `ScreenshotStorage` contract makes every URL unique to the feedback id
    * it was uploaded for, and each create attempt uploads under a fresh id, so
@@ -673,7 +594,7 @@ export class DrizzleSitepingStore implements DrizzleStore {
    * a rejection: it neither fails an already committed delete nor skips the
    * remaining objects.
    *
-   * @param urls - `screenshotUrl` values and comment-image URLs of removed rows, or of discarded uploads.
+   * @param urls - `screenshotUrl` values of removed rows or of a discarded upload.
    * @param context - Identifiers added to the log lines (never payload data).
    */
   private async discardScreenshots(
@@ -716,8 +637,8 @@ export class DrizzleSitepingStore implements DrizzleStore {
   }
 
   /**
-   * The URLs among `screenshotUrls` that a stored feedback or comment still
-   * references, looked up in batches of {@link SCREENSHOT_REFERENCE_LOOKUP_BATCH_SIZE}.
+   * The URLs among `screenshotUrls` that a stored row still references, looked
+   * up in batches of {@link SCREENSHOT_REFERENCE_LOOKUP_BATCH_SIZE}.
    *
    * @param screenshotUrls - Distinct uploaded screenshot URLs.
    */
@@ -729,17 +650,4 @@ export class DrizzleSitepingStore implements DrizzleStore {
     }
     return referenced;
   }
-}
-
-/** The cap a `client` comment meets on a full thread. */
-function clientCommentsLimit(): StoreLimitError {
-  return new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
-}
-
-/** The cap a `client` comment with images meets. */
-function attachedCommentsLimit(): StoreLimitError {
-  return new StoreLimitError(
-    `A thread holds at most ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK} client comments with attachments`,
-    { limit: "attachedComments" },
-  );
 }

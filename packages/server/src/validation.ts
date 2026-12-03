@@ -178,23 +178,19 @@ export const feedbackCreateSchema = z.object({
 // the store is queried.
 const recordIdSchema = z.string().min(1).max(200);
 
-// An image attached to a reply: a base64 JPEG, PNG or WebP data URL, whole —
-// the prefix and a base64 body, nothing else (the regex runs in linear time).
-const commentAttachmentSchema = z.object({
-  dataUrl: z
-    .string()
-    .max(COMMENT_ATTACHMENT_MAX_LENGTH)
-    .regex(
-      /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
-      "dataUrl must be a base64 data:image/(jpeg|png|webp) URL",
-    ),
-});
-
-// At most MAX_COMMENT_ATTACHMENTS images, refused on their count first, and
-// together short enough that a reply with all of them fits the default body cap.
-const commentAttachmentsSchema = boundedArray(commentAttachmentSchema, MAX_COMMENT_ATTACHMENTS).refine(
-  (attachments) =>
-    attachments.reduce((total, { dataUrl }) => total + dataUrl.length, 0) <= COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH,
+const commentAttachmentsSchema = boundedArray(
+  z.object({
+    dataUrl: z
+      .string()
+      .max(COMMENT_ATTACHMENT_MAX_LENGTH)
+      .regex(
+        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
+        "dataUrl must be a base64 data:image/(jpeg|png|webp) URL",
+      ),
+  }),
+  MAX_COMMENT_ATTACHMENTS,
+).refine(
+  (items) => items.reduce((sum, { dataUrl }) => sum + dataUrl.length, 0) <= COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH,
   `attachments may total at most ${COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH} characters`,
 );
 

@@ -417,14 +417,10 @@ function buildSlackDeletionPayload(target: SitepingDeletionTarget): SlackWebhook
   ]);
 }
 
-/**
- * How many images a reply carries, as the chat messages say it — `null` for
- * none. Never their URLs: an inline image is a megabyte-sized data URL.
- */
+/** Image count summary for chat webhooks (never URLs, which may be large inline data URLs). */
 function attachmentCount(comment: SitepingCreatedComment): string | null {
-  const count = commentFields(comment).attachments?.length ?? 0;
-  if (count === 0) return null;
-  return count === 1 ? "1 image attached" : `${count} images attached`;
+  const n = commentFields(comment).attachments?.length ?? 0;
+  return n === 0 ? null : n === 1 ? "1 image attached" : `${n} images attached`;
 }
 
 /** Slack message for `comment.created`. */

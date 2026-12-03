@@ -38,7 +38,12 @@ export type {
 } from "./schema.js";
 export { isRelationField, isScalarField, SITEPING_MODELS } from "./schema.js";
 export type { ScreenshotStorage } from "./screenshot-storage.js";
-export { SCREENSHOT_DELETE_CONCURRENCY, screenshotMimeType } from "./screenshot-storage.js";
+export {
+  extractAttachmentUrls,
+  SCREENSHOT_DELETE_CONCURRENCY,
+  screenshotMimeType,
+  uploadCommentAttachments,
+} from "./screenshot-storage.js";
 export type { CollectionStore, CollectionStoreBackend } from "./store-helpers.js";
 export {
   buildAnnotationRecord,
@@ -124,6 +129,7 @@ export {
   COMMENT_AUTHOR_ROLES,
   COMMENT_BODY_MAX_LENGTH,
   CONSOLE_DIAGNOSTIC_LEVELS,
+  commentLimitError,
   FEEDBACK_STATUSES,
   FEEDBACK_TYPES,
   flattenAnnotation,

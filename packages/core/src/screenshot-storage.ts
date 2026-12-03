@@ -1,3 +1,5 @@
+import { type CommentAttachment, type CommentAttachmentInput, StorePersistenceError } from "./types.js";
+
 /**
  * Pluggable storage for feedback screenshots.
  *
@@ -40,10 +42,8 @@ export interface ScreenshotStorage {
    * post-processing (resize, virus scan, content-type sniff).
    *
    * Adapters call this synchronously inside `createFeedback`, and inside
-   * `addComment` once per image attached to a reply — keep it fast or move
-   * to a queue if needed. For a comment image, `ctx.feedbackId` is the
-   * feedback whose thread holds the comment: the URL is still owned by that
-   * one image (see URL ownership).
+   * `addComment` once per attached image — keep it fast or move to a queue
+   * if needed.
    *
    * `ctx.feedbackId` is the id the feedback is stored under. The record does
    * not exist yet, so the store draws it before the upload — fresh for each
@@ -66,10 +66,8 @@ export interface ScreenshotStorage {
    */
   upload(dataUrl: string, ctx: { feedbackId: string; mimeType: string }): Promise<{ url: string }>;
   /**
-   * Optional cleanup hook called when the feedback is deleted — for its
-   * screenshot and the images of its thread —, when a comment is deleted for
-   * its images, and for an object uploaded by a create whose record was not
-   * stored: one rejected
+   * Optional cleanup hook called when a feedback or comment is deleted, and
+   * for an object uploaded by a create whose record was not stored: one rejected
    * because its `clientId` is already stored, or one whose insert failed. An
    * object a stored row still references (a storage that broke URL
    * ownership) is kept. Receives only URLs returned by {@link ScreenshotStorage.upload}.
@@ -101,4 +99,45 @@ export const SCREENSHOT_DELETE_CONCURRENCY = 32;
  */
 export function screenshotMimeType(dataUrl: string): string {
   return /^data:(image\/(?:jpeg|png|webp))[;,]/i.exec(dataUrl)?.[1]?.toLowerCase() ?? "image/jpeg";
+}
+
+/** Extract non-empty `url` strings from a stored `attachments` value (array of `{ url }`). */
+export function extractAttachmentUrls(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) =>
+    typeof item === "object" && item !== null && "url" in item && typeof item.url === "string" && item.url.length > 0
+      ? [item.url]
+      : [],
+  );
+}
+
+/** Upload comment images concurrently (rolling back on error) or return inline data URLs when no storage is set. */
+export async function uploadCommentAttachments(
+  images: ReadonlyArray<CommentAttachmentInput>,
+  opts: {
+    feedbackId: string;
+    storage: ScreenshotStorage | undefined;
+    onInline: () => void;
+    onCleanup: (urls: string[]) => Promise<void>;
+    errorMessage: string;
+  },
+): Promise<CommentAttachment[] | null> {
+  if (images.length === 0) return null;
+  if (!opts.storage) {
+    opts.onInline();
+    return images.map(({ dataUrl }) => ({ url: dataUrl }));
+  }
+  const { storage, feedbackId } = opts;
+  const results = await Promise.allSettled(
+    images.map(
+      async ({ dataUrl }) => (await storage.upload(dataUrl, { feedbackId, mimeType: screenshotMimeType(dataUrl) })).url,
+    ),
+  );
+  const uploaded = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  const failure = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failure) {
+    await opts.onCleanup(uploaded);
+    throw new StorePersistenceError(opts.errorMessage, { cause: failure.reason });
+  }
+  return uploaded.map((url) => ({ url }));
 }

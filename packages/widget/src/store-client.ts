@@ -167,13 +167,7 @@ function toResponse(record: FeedbackRecord): FeedbackResponse {
   };
 }
 
-function toCommentResponse({
-  clientId: _clientId,
-  createdAt,
-  attachments,
-  ...comment
-}: CommentRecord): CommentResponse {
-  // Like the server: each image's `url` alone, the key left out when there are none.
+function toCommentResponse({ clientId: _, createdAt, attachments, ...comment }: CommentRecord): CommentResponse {
   const images = (attachments ?? []).map(({ url }) => ({ url }));
   return { ...comment, createdAt: createdAt.toISOString(), ...(images.length > 0 && { attachments: images }) };
 }

@@ -1,6 +1,7 @@
 import {
   COMMENT_BODY_MAX_LENGTH,
   type CommentRecord,
+  extractAttachmentUrls,
   type FeedbackRecord,
   isSafeImageUrl,
   newClientId,
@@ -30,16 +31,11 @@ interface ThreadProps {
   onDelete: (commentId: string) => Promise<void>;
 }
 
-/**
- * A reply's images, as the client attached them from the widget: the ones
- * safe to render (`isSafeImageUrl` — a store can hold any string), each a
- * thumbnail that zooms in place like the evidence card. Esc zooms out
- * without closing the drawer.
- */
+/** Safe reply images as click-to-zoom thumbnails; Esc zooms out without closing the drawer. */
 function CommentImages({ comment }: { comment: CommentRecord }): ReactElement | null {
   const { t } = useInboxUi();
   const [zoomed, setZoomed] = useState<number | null>(null);
-  const urls = (comment.attachments ?? []).map((attachment) => attachment.url).filter(isSafeImageUrl);
+  const urls = extractAttachmentUrls(comment.attachments).filter(isSafeImageUrl);
   if (urls.length === 0) return null;
   return (
     <ul className="spd-comment-images">
@@ -52,9 +48,9 @@ function CommentImages({ comment }: { comment: CommentRecord }): ReactElement | 
             aria-pressed={zoomed === index}
             aria-label={t("comments.zoomImage")}
             onClick={() => setZoomed(zoomed === index ? null : index)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && zoomed === index) {
-                event.stopPropagation();
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && zoomed === index) {
+                e.stopPropagation();
                 setZoomed(null);
               }
             }}
@@ -63,7 +59,6 @@ function CommentImages({ comment }: { comment: CommentRecord }): ReactElement | 
               src={url}
               alt={tWithParams(t, "comments.imageAlt", { number: index + 1, count: urls.length })}
               loading="lazy"
-              // Like the evidence card: the storage host never learns which page views which feedback.
               referrerPolicy="no-referrer"
             />
           </button>

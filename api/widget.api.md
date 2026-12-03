@@ -238,8 +238,20 @@ export interface Translations {
     "bulk.resolve": string;
     "bulk.selectAll": string;
     "bulk.selected": string;
+    "comments.attached": string;
     "comments.error": string;
+    "comments.imageAdded": string;
+    "comments.imageAlt": string;
+    "comments.imageError.decode": string;
+    "comments.imageError.size": string;
+    "comments.imageError.type": string;
+    "comments.imageLimit": string;
+    "comments.imagePreparing": string;
+    "comments.imageRemoved": string;
+    "comments.imagesFull": string;
+    "comments.needsText": string;
     "comments.placeholder": string;
+    "comments.removeImage": string;
     "detail.annotation": string;
     "detail.aria": string;
     "detail.author": string;
@@ -360,22 +372,10 @@ export interface Translations {
     "bulk.selectFeedback": string;
     "feedback.queued": string;
     "panel.notOnPage": string;
-    "comments.imageError.type": string;
     "comments.full": string;
-    "comments.imagesFull": string;
-    "comments.removeImage": string;
-    "comments.attached": string;
     "comments.title": string;
-    "comments.imageAlt": string;
-    "comments.imageError.decode": string;
-    "comments.imageError.size": string;
-    "comments.imageAdded": string;
-    "comments.imageRemoved": string;
-    "comments.imagePreparing": string;
     "comments.team": string;
     "detail.closedAt": string;
-    "comments.needsText": string;
-    "comments.imageLimit": string;
     "comments.attach": string;
 }
 

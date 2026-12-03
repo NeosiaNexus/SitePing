@@ -91,8 +91,6 @@ export function createCommentOperation<Principal>({
     } catch (error) {
       if (isStoreNotFound(error)) return pipeline.error(scope, 404, ERROR_MESSAGES.feedbackNotFound);
       if (isStoreLimit(error)) {
-        // Which cap: a full thread refuses every reply, a thread full of
-        // images only the replies that carry some.
         const imagesOnly = attached && (error as { limit?: unknown }).limit === "attachedComments";
         return pipeline.error(
           scope,

@@ -1,43 +1,65 @@
 import type { CommentRecord } from "@siteping/core";
-import { type Column, type SQL, sql, type Table } from "drizzle-orm";
-import type { CommentCaps } from "./gateway.js";
+import { and, type Column, count, eq, inArray, type SQL, sql, type Table } from "drizzle-orm";
+import { uploadedAttachmentUrls } from "./deletes.js";
+import type { CommentCounts, SitepingSqlGateway } from "./gateway.js";
 
 /** The columns a comment insert reads besides its own values — satisfied by both dialects' tables. */
 export interface CommentInsertTables {
-  feedbacks: Table & { id: Column };
-  comments: Table & { feedbackId: Column; position: Column; authorRole: Column; attachments: Column };
+  feedbacks: Table & { id: Column; screenshotUrl: Column };
+  comments: Table & { id: Column; feedbackId: Column; position: Column; authorRole: Column; attachments: Column };
 }
 
-/** Whether a comment carries images — `[]` and `null` both read as none. */
-export function hasAttachments(comment: Pick<CommentRecord, "attachments">): boolean {
-  return (comment.attachments?.length ?? 0) > 0;
-}
-
-/**
- * `WHERE` condition of the `client` comments of the thread of `feedbackId`.
- * Add `attachments IS NOT NULL` for those with images: the store writes NULL,
- * never `[]`, for a reply without any.
- */
+/** `WHERE` predicate matching `client` comments of `feedbackId`. */
 export function clientCommentsOfThread(comments: CommentInsertTables["comments"], feedbackId: string): SQL {
   return sql`${comments.feedbackId} = ${feedbackId} AND ${comments.authorRole} = 'client'`;
 }
 
-/**
- * Values and guard of a comment insert-select, one statement on both
- * dialects: the comment lands as the last of its thread (`position` one past
- * the thread's highest), and only when its feedback exists and — for a
- * `client` comment — its thread holds fewer than `caps.comments` of them
- * and, when it carries images, fewer than `caps.attachedComments` with
- * images.
- *
- * @param tables - The feedback and comment tables of the dialect.
- * @param comment - The comment to insert; `attachments` is `null` without images.
- * @param caps - Caps of a `client` comment.
- */
+/** Shared `countClientComments`, `deleteComment`, and `findReferencedScreenshotUrls` for both dialects. */
+export function sharedAttachmentGateway(
+  // biome-ignore lint/suspicious/noExplicitAny: PG and SQLite drizzle databases share this query builder shape.
+  db: any,
+  { feedbacks, comments }: CommentInsertTables,
+  dialect: { uploadedAttachments: SQL<string | null>; attachmentUrl: SQL<string | null>; fromAttachments: SQL },
+): Pick<SitepingSqlGateway, "countClientComments" | "deleteComment" | "findReferencedScreenshotUrls"> {
+  return {
+    async countClientComments(feedbackId) {
+      const [counts] = await db
+        .select({ comments: count(), attachedComments: count(comments.attachments) })
+        .from(comments)
+        .where(clientCommentsOfThread(comments, feedbackId));
+      return { comments: counts?.comments ?? 0, attachedComments: counts?.attachedComments ?? 0 };
+    },
+    async deleteComment(feedbackId, commentId, { collectScreenshotUrls }) {
+      const [deleted] = await db
+        .delete(comments)
+        .where(and(eq(comments.id, commentId), eq(comments.feedbackId, feedbackId)))
+        .returning(
+          collectScreenshotUrls ? { id: comments.id, attachments: dialect.uploadedAttachments } : { id: comments.id },
+        );
+      return deleted ? { attachmentUrls: uploadedAttachmentUrls([deleted.attachments]) } : null;
+    },
+    async findReferencedScreenshotUrls(screenshotUrls) {
+      const urls = [...screenshotUrls];
+      const [fbRows, cmRows]: [Array<{ url: string | null }>, Array<{ url: string | null }>] = await Promise.all([
+        db
+          .selectDistinct({ url: feedbacks.screenshotUrl })
+          .from(feedbacks)
+          .where(inArray(feedbacks.screenshotUrl, urls)),
+        db
+          .selectDistinct({ url: dialect.attachmentUrl })
+          .from(dialect.fromAttachments)
+          .where(inArray(dialect.attachmentUrl, urls)),
+      ]);
+      return new Set([...fbRows, ...cmRows].flatMap((row) => (row.url === null ? [] : [row.url])));
+    },
+  };
+}
+
+/** Values and guard of an atomic comment insert-select enforcing existence and `client` caps. */
 export function guardedCommentInsert(
   { feedbacks, comments }: CommentInsertTables,
   comment: CommentRecord,
-  caps: CommentCaps,
+  caps: CommentCounts,
 ): { values: Record<string, unknown>; condition: SQL } {
   const inThread = sql`${comments.feedbackId} = ${comment.feedbackId}`;
   const exists = sql`EXISTS (SELECT 1 FROM ${feedbacks} WHERE ${feedbacks.id} = ${comment.feedbackId})`;
@@ -45,7 +67,7 @@ export function guardedCommentInsert(
   const conditions = [exists];
   if (comment.authorRole === "client") {
     conditions.push(sql`(SELECT COUNT(*) FROM ${comments} WHERE ${clientComments}) < ${caps.comments}`);
-    if (hasAttachments(comment)) {
+    if ((comment.attachments?.length ?? 0) > 0) {
       conditions.push(
         sql`(SELECT COUNT(*) FROM ${comments} WHERE ${clientComments} AND ${comments.attachments} IS NOT NULL) < ${caps.attachedComments}`,
       );

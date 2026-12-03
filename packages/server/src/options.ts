@@ -216,14 +216,7 @@ export interface SitepingHandlerBaseOptions<Principal> {
     input: CommentPayload,
     context: SitepingRequestContext<Principal>,
   ): CommentPayload | Promise<CommentPayload>;
-  /**
-   * Whether replies may carry images (`CommentCreateInput.attachments`) —
-   * `true` by default, when the store declares `commentAttachments`. `false`
-   * turns them off: the list stops advertising `commentAttachments`, so the
-   * widget hides its attach button, and a reply carrying images answers 501.
-   * A store without a `ScreenshotStorage` keeps them inline in the database:
-   * plug one in, or set this to `false`, before production.
-   */
+  /** Allow comment image attachments when supported by the store (default `true`; `false` answers 501). */
   commentAttachments?: boolean | undefined;
   /**
    * Transform each record right before it is serialized in a response, e.g.

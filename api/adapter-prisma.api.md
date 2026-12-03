@@ -154,8 +154,8 @@ export class PrismaStore implements SitepingStore {
     constructor(prisma: SitepingPrismaClient, options?: PrismaStoreOptions);
     readonly addComment?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentRecord>;
     readonly addCommentIfAbsent?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentCreateOutcome>;
-    private admitImages;
     private caseInsensitiveSearch;
+    private commentAttachmentUrls;
     readonly commentAttachments: boolean;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -175,9 +175,8 @@ export class PrismaStore implements SitepingStore {
     private prisma;
     private removeComment;
     private readonly screenshotStorage;
-    private storeImages;
     private storedCommentImageUrls;
-    private storedProjectUrls;
+    private storedScreenshotUrls;
     updateFeedback(id: string, data: FeedbackUpdateInput): Promise<FeedbackRecord>;
     private uploadScreenshot;
     verifyProjectOwnership(id: string, projectName: string): Promise<boolean>;
