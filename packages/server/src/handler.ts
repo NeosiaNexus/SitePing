@@ -170,7 +170,6 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>(
     );
   }
   const notify = createNotifier(webhookList, waitUntil, pipeline);
-  // Replies take images when the store keeps them and the operator did not turn them off.
   const acceptsAttachments =
     store.addComment !== undefined && store.commentAttachments === true && attachmentsEnabled !== false;
 

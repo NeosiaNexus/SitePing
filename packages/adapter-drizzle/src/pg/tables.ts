@@ -160,8 +160,6 @@ export function createSitepingPgTables(names: SitepingTableNames = DEFAULT_SITEP
       authorRole: text("author_role").$type<CommentAuthorRole>().notNull().default("client"),
       clientId: text("client_id").notNull(),
       createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
-      // Images of the reply, `[{ url }]` in submission order: storage URLs, or the data URLs
-      // themselves without a `ScreenshotStorage`. NULL (never JSON `null` or `[]`) when none.
       attachments: jsonb("attachments").$type<CommentAttachment[]>(),
       // Posting index within the thread, assigned by the insert itself: breaks `createdAt`
       // ties so a thread reads in posting order. Rows the host application inserts without

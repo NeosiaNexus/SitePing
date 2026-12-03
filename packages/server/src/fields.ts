@@ -92,14 +92,13 @@ const COMMENT_FIELDS = {
   // The dedup secret of a reply, kept like a feedback's.
   clientId: false,
   createdAt: true,
-  // Sent only when the comment has some, each image as its `url` alone.
   attachments: true,
 } as const satisfies FieldList<CommentRecord>;
 
 /** What leaves the server of an annotation. */
 export type AnnotationFields = SentFields<AnnotationRecord, typeof ANNOTATION_FIELDS>;
 
-/** What leaves the server of a comment: its images only when it has some, never a stored `null`. */
+/** What leaves the server of a comment. */
 export type CommentFields = Omit<SentFields<CommentRecord, typeof COMMENT_FIELDS>, "attachments"> & {
   attachments?: CommentAttachment[] | undefined;
 };

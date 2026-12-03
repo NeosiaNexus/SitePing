@@ -41,9 +41,8 @@ export interface ScreenshotStorage {
    * `<img src>`. Implementations decide the underlying storage and any
    * post-processing (resize, virus scan, content-type sniff).
    *
-   * Adapters call this synchronously inside `createFeedback`, and inside
-   * `addComment` once per attached image — keep it fast or move to a queue
-   * if needed.
+   * Adapters call this synchronously inside `createFeedback` — keep it
+   * fast or move to a queue if needed.
    *
    * `ctx.feedbackId` is the id the feedback is stored under. The record does
    * not exist yet, so the store draws it before the upload — fresh for each
@@ -66,8 +65,8 @@ export interface ScreenshotStorage {
    */
   upload(dataUrl: string, ctx: { feedbackId: string; mimeType: string }): Promise<{ url: string }>;
   /**
-   * Optional cleanup hook called when a feedback or comment is deleted, and
-   * for an object uploaded by a create whose record was not stored: one rejected
+   * Optional cleanup hook called when the feedback is deleted, and for an
+   * object uploaded by a create whose record was not stored: one rejected
    * because its `clientId` is already stored, or one whose insert failed. An
    * object a stored row still references (a storage that broke URL
    * ownership) is kept. Receives only URLs returned by {@link ScreenshotStorage.upload}.
@@ -101,7 +100,6 @@ export function screenshotMimeType(dataUrl: string): string {
   return /^data:(image\/(?:jpeg|png|webp))[;,]/i.exec(dataUrl)?.[1]?.toLowerCase() ?? "image/jpeg";
 }
 
-/** Extract non-empty `url` strings from a stored `attachments` value (array of `{ url }`). */
 export function extractAttachmentUrls(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item: unknown) =>
@@ -111,7 +109,6 @@ export function extractAttachmentUrls(value: unknown): string[] {
   );
 }
 
-/** Upload comment images concurrently (rolling back on error) or return inline data URLs when no storage is set. */
 export async function uploadCommentAttachments(
   images: ReadonlyArray<CommentAttachmentInput>,
   opts: {

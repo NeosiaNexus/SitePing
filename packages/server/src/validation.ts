@@ -209,8 +209,6 @@ export const commentCreateSchema = z.object({
   // policy vouches for the caller.
   authorRole: z.enum(COMMENT_AUTHOR_ROLES).default("client"),
   clientId: clientIdSchema,
-  // Images to attach — kept only by a store that declares
-  // `commentAttachments`; `[]` is the same as none.
   attachments: commentAttachmentsSchema.optional(),
 });
 

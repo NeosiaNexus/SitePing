@@ -238,6 +238,7 @@ export interface Translations {
     "bulk.resolve": string;
     "bulk.selectAll": string;
     "bulk.selected": string;
+    "comments.attach": string;
     "comments.attached": string;
     "comments.error": string;
     "comments.imageAdded": string;
@@ -376,7 +377,6 @@ export interface Translations {
     "comments.title": string;
     "comments.team": string;
     "detail.closedAt": string;
-    "comments.attach": string;
 }
 
 export function initSiteping(config: SitepingConfig): SitepingInstance;

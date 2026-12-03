@@ -133,7 +133,6 @@ export class Panel {
   private pendingMutations = new Set<string>();
   /** Whether the backend takes replies — advertised by the last list response. */
   private canComment = false;
-  /** Whether replies may carry images — the list response's `capabilities.commentAttachments`. */
   private canAttach = false;
   /** Each feedback's composer state, by id — see `ThreadDraft`. */
   private readonly threadDrafts = new Map<string, ThreadDraft>();
@@ -636,7 +635,6 @@ export class Panel {
   private hasDraft(): boolean {
     return (
       Array.from(this.root.querySelectorAll("textarea")).some((field) => field.value.trim() !== "") ||
-      // Images attached to the reply on screen, before any text, are a draft too.
       Array.from(this.threadDrafts.values()).some(
         (draft) =>
           draft.view?.input.isConnected === true && ((draft.images?.length ?? 0) > 0 || (draft.encoding ?? 0) > 0),
@@ -867,7 +865,6 @@ export class Panel {
       this.totalFeedbacks = total;
       // Absent from a server that predates threads — which then has none.
       this.canComment = first.capabilities?.comments === true;
-      // Absent from a server that predates them — which then takes none.
       this.canAttach = this.canComment && first.capabilities?.commentAttachments === true;
       setHidden(this.deleteAllBtn, this.readOnly || first.permissions?.canDeleteAll === false);
       this.stats.update(feedbacks, total);

@@ -37,7 +37,6 @@ export function createLibSQLGateway(
   // the new row after every row that remains).
   const insertionOrder = sql`${sitepingFeedbacks}.rowid`;
   const attachmentsArray = sql`CASE WHEN json_valid(${sitepingComments.attachments}) THEN (CASE WHEN json_type(${sitepingComments.attachments}) = 'array' THEN ${sitepingComments.attachments} END) END`;
-  // JSON text of `attachments` only when at least one image is uploaded (inline-only rows yield NULL).
   const uploadedAttachments = sql<
     string | null
   >`CASE WHEN EXISTS (SELECT 1 FROM json_each(${attachmentsArray}) WHERE CASE WHEN type = 'object' THEN json_extract(value, '$.url') END NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN ${sitepingComments.attachments} END`;

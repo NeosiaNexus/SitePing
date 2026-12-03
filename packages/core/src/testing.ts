@@ -28,7 +28,6 @@ import {
   MAX_COMMENTS_PER_FEEDBACK,
 } from "./types.js";
 
-/** A 1×1 PNG — the smallest image a comment attachment can be. */
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
@@ -1004,7 +1003,6 @@ export function testSitepingStore(
           commentInput({ body: "Fixed in the next deploy", authorEmail: "" }),
         );
 
-        // A reply without images: no `attachments` key, or `null` (a SQL row reads NULL).
         const { attachments, ...stored } = first;
         expect(attachments ?? null).toBeNull();
         expect(stored).toEqual({
@@ -1178,7 +1176,6 @@ export function testSitepingStore(
         }
       });
 
-      // Attachments (`commentAttachments`) — skipped for stores without them.
       const imageUrls = (c: { attachments?: Array<{ url: string }> | null | undefined } | undefined) =>
         (c?.attachments ?? []).map((a) => a.url);
       const pictured = (authorRole: "client" | "team" = "client", count = 1) =>
@@ -1201,7 +1198,6 @@ export function testSitepingStore(
         }
         await expect(store.addComment("unknown-id", pictured())).rejects.toSatisfy(isStoreNotFound);
 
-        // Per-thread cap of MAX_ATTACHED_COMMENTS_PER_FEEDBACK client replies with images (plain & team exempt).
         const capped = await store.createFeedback(createInput({ clientId: "pictured-full" }));
         await store.addComment(capped.id, pictured("team"));
         for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK; i++) await store.addComment(capped.id, pictured());
@@ -1257,7 +1253,6 @@ export function testSitepingStore(
   });
 }
 
-/** Shared `ScreenshotStorage` attachment lifecycle suite for SQL adapters (Prisma & Drizzle). */
 export function testCommentAttachmentStorage(
   createDb: () => {
     createStore(opts?: {

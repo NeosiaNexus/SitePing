@@ -26,7 +26,6 @@ import type { DrizzleStore, DrizzleStoreOptions } from "../src/shared/store.js";
 import { createLibSQLTestDatabase, createPgTestDatabase, type DriverCallInterceptor } from "./databases.js";
 
 const SCREENSHOT_DATA_URL = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
-/** An image attached to a comment — PNG, unlike the screenshots, to check the MIME type each upload gets. */
 const COMMENT_IMAGE_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
 /** Response cap of the size-limited driver — smaller than one inline screenshot in the tests using it. */
 const RESPONSE_SIZE_LIMIT_BYTES = 16 * 1024;
@@ -196,9 +195,7 @@ interface DialectUnderTest {
     createStoreWithDriverInterceptor(intercept: DriverCallInterceptor, options?: DrizzleStoreOptions): DrizzleStore;
     countAnnotations(): Promise<number>;
     countComments(): Promise<number>;
-    /** Comment rows whose `attachments` is SQL NULL — not JSON `null`, not `[]`. */
     countCommentsWithSqlNullAttachments(): Promise<number>;
-    /** Overwrite one comment's `attachments` with any JSON value, as the host application could. */
     setCommentAttachmentsAsApplication(commentId: string, value: unknown): Promise<void>;
     /** Write through the same `db` as the host application would — an insert and a bulk update, outside the store. */
     writeAsApplication(): Promise<void>;
@@ -233,7 +230,6 @@ interface DialectUnderTest {
   }>;
 }
 
-/** Shared comment-attachment inspection helpers for both dialect test databases. */
 function commentAttachmentHelpers(
   db: { update: (t: never) => any; select: (s: any) => any },
   commentsTable: { id: any; attachments: any },
@@ -427,7 +423,6 @@ function recordingStorage(overrides: Partial<ScreenshotStorage> = {}) {
   const storage: ScreenshotStorage = {
     async upload(_dataUrl, context) {
       uploads.push(context);
-      // One URL per upload, as the contract requires: several images go under one thread.
       const suffix = uploads.length === 1 ? "" : `-${uploads.length}`;
       return { url: `https://cdn.example.com/${context.feedbackId}${suffix}.jpg` };
     },
@@ -1779,7 +1774,6 @@ for (const dialect of dialects) {
         expect(await writer.addComment(fb.id, commentInput({ attachments: [] }))).not.toHaveProperty("attachments");
         expect(await database.countCommentsWithSqlNullAttachments()).toBe(2);
 
-        // Cap race between check and insert.
         const fbCap = await writer.createFeedback(feedbackInput());
         for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK - 1; i++) await writer.addComment(fbCap.id, pictured());
         const cap = recordingStorage();
@@ -1800,7 +1794,6 @@ for (const dialect of dialects) {
           `https://cdn.example.com/${fbCap.id}.jpg`,
         ]);
 
-        // Post-commit vs pre-commit driver failure.
         const fail = recordingStorage();
         const fbFail = await writer.createFeedback(feedbackInput());
         let commits = true;
@@ -1819,7 +1812,6 @@ for (const dialect of dialects) {
         await expect(failStore.addComment(fbFail.id, pictured())).rejects.toSatisfy(isStorePersistence);
         expect(fail.deletions).toEqual([`https://cdn.example.com/${fbFail.id}-2.jpg`]);
 
-        // Host-written malformed JSON, mixed inline+uploaded, and cross-table shared URLs.
         const { storage, deletions } = recordingStorage();
         const store = database.createStore({ screenshotStorage: storage, logger });
         for (const value of [{}, ["plain"], { a: "b" }, "x", [{ url: 42 }]]) {

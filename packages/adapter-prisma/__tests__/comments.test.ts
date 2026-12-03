@@ -205,7 +205,6 @@ describe("PrismaStore — comment attachments", () => {
     expect(create.mock.calls[0]?.[0]).not.toHaveProperty("data.attachments");
     expect(create.mock.calls[1]?.[0]).not.toHaveProperty("data.attachments");
 
-    // Insert error discards upload; post-commit driver error keeps upload.
     const origCreate = prisma.sitepingComment!.create.bind(prisma.sitepingComment!);
     const err = new Error("reset");
     vi.spyOn(prisma.sitepingComment!, "create").mockRejectedValueOnce(err);
@@ -219,7 +218,6 @@ describe("PrismaStore — comment attachments", () => {
     expect(held.size).toBe(1);
     prisma.sitepingComment!.create = origCreate;
 
-    // Switched-off store still deletes old images; lookalike-collation deleteAllFeedbacks cleans up project images.
     const c1 = await store.addComment?.(fb.id, reply({ attachments: [{ dataUrl: JPEG }] }));
     await new PrismaStore(prisma, { screenshotStorage: storage, commentAttachments: false }).deleteComment?.(
       fb.id,
@@ -229,7 +227,6 @@ describe("PrismaStore — comment attachments", () => {
     await store.deleteAllFeedbacks("acme");
     expect(held.size).toBe(0);
 
-    // Without delete hook: skips reading attachments; fake Prisma rejects plain null on JSON columns.
     const noHookPrisma = fakePrisma();
     const noHook = new PrismaStore(noHookPrisma, {
       screenshotStorage: { upload: async () => ({ url: "https://x/1" }) },

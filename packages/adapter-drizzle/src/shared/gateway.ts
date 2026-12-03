@@ -55,14 +55,15 @@ export interface SitepingSqlGateway {
   findComments(feedbackIds: readonly string[]): Promise<CommentRow[]>;
   /** The comment with this `clientId`, on any thread; `null` when there is none. */
   findCommentByClientId(clientId: string): Promise<CommentRow | null>;
-  /** Counts of `client` comments (total and with images) in one thread. */
   countClientComments(feedbackId: string): Promise<CommentCounts>;
   /**
-   * Insert a comment atomically at the end of its thread; skips when its feedback
-   * is missing, `clientId` exists, or a `client` comment meets `caps`.
+   * Insert a comment as the last of its thread, in one statement: nothing is
+   * written when its feedback does not exist, its thread already holds
+   * `maxComments`, or a comment with its `clientId` exists. Returns whether
+   * it was inserted.
    */
   insertComment(comment: CommentRow, caps: CommentCounts): Promise<boolean>;
-  /** Delete one comment of one thread (`null` if absent), returning uploaded image URLs when requested. */
+  /** Delete one comment of one thread; `false` when that thread has no such comment. */
   deleteComment(
     feedbackId: string,
     commentId: string,
@@ -101,7 +102,7 @@ export interface SitepingSqlGateway {
    */
   deleteProjectChunk(projectName: string, chunkSize: number): Promise<DeletedFeedbacks>;
   /**
-   * The given screenshot URLs that some stored feedback or comment row still references —
+   * The given screenshot URLs that some stored feedback row still references —
    * e.g. the row of an insert that committed although the driver reported a
    * failure. Screenshot URLs are unique per feedback (`ScreenshotStorage`
    * contract); this lookup also keeps objects a contract-breaking storage
@@ -110,7 +111,6 @@ export interface SitepingSqlGateway {
   findReferencedScreenshotUrls(screenshotUrls: readonly string[]): Promise<Set<string>>;
 }
 
-/** Counts or caps of `client` comments in a thread (total and with images). */
 export interface CommentCounts {
   comments: number;
   attachedComments: number;
@@ -134,6 +134,5 @@ export interface DeletedFeedbacks {
    * or with an inline data URL); empty unless `collectScreenshotUrls`.
    */
   screenshotUrls: Array<string | null>;
-  /** Uploaded image URLs of removed comments; empty unless `collectScreenshotUrls`. */
   attachmentUrls: string[];
 }

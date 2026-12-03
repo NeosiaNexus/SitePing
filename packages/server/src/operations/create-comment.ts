@@ -16,7 +16,6 @@ interface CreateCommentDependencies<Principal> {
   pipeline: Pipeline<Principal>;
   notify: Notify<Principal>;
   beforeComment: SitepingHandlerBaseOptions<Principal>["beforeComment"];
-  /** Whether replies take images — the store keeps them and the handler option allows them. */
   acceptsAttachments: boolean;
   onCommentCreated: SitepingLifecycleHooks<Principal>["onCommentCreated"];
 }
@@ -34,7 +33,6 @@ export function createCommentOperation<Principal>({
     const payload = pipeline.validate(scope, commentCreateSchema, body);
     if (!payload.ok) return payload.response;
 
-    // Whether the reply carries images: a full thread may refuse only those.
     let attached = false;
     try {
       const {
@@ -49,8 +47,6 @@ export function createCommentOperation<Principal>({
       if (refusal) return refusal;
       // 501, not 404: the thread may well exist — this store keeps no comments.
       if (!store.addComment) return pipeline.error(scope, 501, ERROR_MESSAGES.commentsUnsupported);
-      // Refused whole rather than stored without its images, which a store
-      // that does not keep them would drop silently.
       if (attached && !acceptsAttachments) {
         return pipeline.error(scope, 501, ERROR_MESSAGES.commentAttachmentsUnsupported);
       }

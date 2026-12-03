@@ -22,7 +22,6 @@ export interface WireFeedbackList {
 interface ListFeedbacksDependencies<Principal> {
   store: SitepingStore;
   pipeline: Pipeline<Principal>;
-  /** Whether replies take images — the store keeps them and the handler option allows them. */
   acceptsAttachments: boolean;
 }
 
@@ -75,7 +74,6 @@ export function listFeedbacksOperation<Principal>({
           capabilities: {
             comments: store.addComment !== undefined,
             deleteComments: store.deleteComment !== undefined,
-            // And their attach button, before a reply with images meets a 501.
             commentAttachments: acceptsAttachments,
           },
           // And the actions this requester would be refused.

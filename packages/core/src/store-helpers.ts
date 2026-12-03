@@ -76,7 +76,7 @@ export function buildAnnotationRecord(
   };
 }
 
-/** Build a persisted `CommentRecord` from its create input — stamps identity, thread, timestamp, and optional `attachments`. */
+/** Build a persisted `CommentRecord` from its create input — stamps identity, thread and timestamp. */
 export function buildCommentRecord(
   input: CommentCreateInput,
   ctx: { id: string; feedbackId: string; now?: Date; attachments?: CommentAttachment[] | null },
@@ -172,7 +172,6 @@ export interface CollectionStoreBackend {
    * gains them — over storage never written for them — on an engine update.
    */
   comments?: boolean | undefined;
-  /** With `comments`, persist reply images inline as data URLs on `CommentRecord.attachments`. */
   commentAttachments?: boolean | undefined;
 }
 

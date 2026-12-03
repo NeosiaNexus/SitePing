@@ -35,7 +35,6 @@ export function deletedFeedbackColumns<IdColumn extends Column>(
     : { id: columns.id };
 }
 
-/** Extract non-inline attachment URLs from JSON-text `attachments` columns. */
 export function uploadedAttachmentUrls(attachmentsTexts: ReadonlyArray<unknown>): string[] {
   return attachmentsTexts.flatMap((text) => {
     if (typeof text !== "string") return [];
@@ -47,7 +46,11 @@ export function uploadedAttachmentUrls(attachmentsTexts: ReadonlyArray<unknown>)
   });
 }
 
-/** What a delete built with {@link deletedFeedbackColumns} removed. */
+/**
+ * What a delete built with {@link deletedFeedbackColumns} removed.
+ *
+ * @param rows - Rows returned by that delete.
+ */
 export function toDeletedFeedbacks(
   rows: ReadonlyArray<Record<string, unknown>>,
   attachmentUrls: string[] = [],

@@ -876,21 +876,15 @@ export const COMMENT_BODY_MAX_LENGTH = 5000;
  */
 export const MAX_COMMENTS_PER_FEEDBACK = 100;
 
-/** Most images one comment carries. */
 export const MAX_COMMENT_ATTACHMENTS = 4;
-/** Longest data URL one comment image may be, in characters. */
 export const COMMENT_ATTACHMENT_MAX_LENGTH = 1_500_000;
-/** Longest combined data URLs of one comment, in characters (fits the default 4 MB body cap). */
 export const COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH = 2_000_000;
-/** Most `client` comments with images one thread holds (`team` comments exempt). */
 export const MAX_ATTACHED_COMMENTS_PER_FEEDBACK = 10;
 
-/** An image attached to a comment (`https://…` from storage or inline `data:image/…`). */
 export interface CommentAttachment {
   url: string;
 }
 
-/** An image submitted with a comment: base64 `data:image/(jpeg|png|webp)` URL. */
 export interface CommentAttachmentInput {
   dataUrl: string;
 }
@@ -911,7 +905,6 @@ export interface CommentRecord {
   /** Client-generated id — `addComment` is idempotent on it, so a retried post never duplicates a reply. */
   clientId: string;
   createdAt: Date;
-  /** Attached images in submission order; absent, `null`, or `[]` all read as none. */
   attachments?: CommentAttachment[] | null | undefined;
 }
 
@@ -922,7 +915,6 @@ export interface CommentCreateInput {
   authorEmail: string;
   authorRole: CommentAuthorRole;
   clientId: string;
-  /** Images to attach (at most `MAX_COMMENT_ATTACHMENTS`); kept only when `SitepingStore.commentAttachments` is true. */
   attachments?: CommentAttachmentInput[] | undefined;
 }
 
@@ -995,7 +987,6 @@ export class StorePersistenceError extends Error {
  */
 export class StoreLimitError extends Error {
   readonly code = "STORE_LIMIT" as const;
-  /** Which cap was hit: `"comments"` (thread cap) or `"attachedComments"` (attached-reply cap). */
   readonly limit: StoreLimit;
   constructor(message = "Store limit reached", options?: ErrorOptions & { limit?: StoreLimit | undefined }) {
     super(message, options);
@@ -1004,10 +995,8 @@ export class StoreLimitError extends Error {
   }
 }
 
-/** The bounds a `StoreLimitError` reports. */
 export type StoreLimit = "comments" | "attachedComments";
 
-/** Build the standard `StoreLimitError` for the comment or attached-comment thread cap. */
 export function commentLimitError(limit: StoreLimit = "comments"): StoreLimitError {
   return limit === "attachedComments"
     ? new StoreLimitError(
@@ -1251,11 +1240,6 @@ export interface SitepingStore {
    * persisted.
    */
   deleteComment?(feedbackId: string, commentId: string): Promise<void>;
-  /**
-   * Optional — `true` when `addComment` persists `attachments` (all-or-nothing,
-   * refusing missing/full threads before uploading, capping `client` replies with
-   * images at `MAX_ATTACHED_COMMENTS_PER_FEEDBACK`, and cleaning up on delete).
-   */
   readonly commentAttachments?: boolean | undefined;
 }
 
@@ -1498,7 +1482,6 @@ export type AnnotationResponse = Prettify<Serialized<AnnotationRecord>>;
  */
 export type CommentResponse = Prettify<
   Serialized<Omit<CommentRecord, "clientId" | "attachments">> & {
-    /** Attached images — omitted on the wire when empty. */
     attachments?: CommentAttachment[] | undefined;
     /**
      * What the requester may do with this comment — always sent by
@@ -1532,7 +1515,6 @@ export interface SitepingCapabilities {
    * leaves it out.
    */
   deleteComments?: boolean | undefined;
-  /** Whether comments may carry images (protocol 2+; absent reads as `false`). */
   commentAttachments?: boolean | undefined;
 }
 

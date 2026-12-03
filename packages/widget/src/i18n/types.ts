@@ -171,7 +171,6 @@ export interface Translations {
   "comments.full": string;
   /** Badge on a reply from the project team. */
   "comments.team": string;
-  /** Reply image attachment controls, announcements, and validation messages. */
   "comments.attach": string;
   "comments.attached": string;
   "comments.imageAlt": string;

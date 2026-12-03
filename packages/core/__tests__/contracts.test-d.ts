@@ -124,7 +124,6 @@ describe("wire types derived from record types", () => {
     expectTypeOf<keyof CommentResponse>().toEqualTypeOf<Exclude<keyof CommentRecord, "clientId"> | "permissions">();
     expectTypeOf<CommentResponse["createdAt"]>().toEqualTypeOf<string>();
     expectTypeOf<CommentResponse["authorRole"]>().toEqualTypeOf<CommentAuthorRole>();
-    // A stored NULL never reaches the wire: the server leaves the key out.
     expectTypeOf<CommentResponse["attachments"]>().toEqualTypeOf<CommentAttachment[] | undefined>();
   });
 

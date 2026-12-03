@@ -8,9 +8,7 @@ import type { PgSitepingStoreOptions, SitepingPgTables } from "../src/pg/index.j
 // add only internal columns: `creationSequence` on PostgreSQL feedbacks
 // (tie-break of "newest first" — SQLite uses its implicit `rowid`), `position`
 // on annotations (submission order) and comments (posting order), and
-// `messageSearch` on feedbacks (Unicode-lowercased message searched). A
-// comment's `attachments` column is the record's optional field made
-// required: every row has one, NULL when the reply carries no image.
+// `messageSearch` on feedbacks (Unicode-lowercased message searched).
 type FeedbackRow = Omit<FeedbackRecord, "annotations" | "comments">;
 
 test("PostgreSQL tables match the core records", () => {

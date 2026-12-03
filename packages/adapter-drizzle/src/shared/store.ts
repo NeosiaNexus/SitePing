@@ -159,7 +159,6 @@ function groupByFeedback<Row extends { feedbackId: string }>(rows: readonly Row[
   return byFeedback;
 }
 
-/** Omit SQL NULL `attachments` so reads and `addComment` return the same record shape. */
 function toCommentRecord(row: CommentRow): CommentRecord {
   if (row.attachments != null) return row;
   const { attachments: _, ...record } = row;
@@ -470,7 +469,6 @@ export class DrizzleSitepingStore implements DrizzleStore {
     throw commentLimitError(images.length > 0 && data.authorRole === "client" ? "attachedComments" : "comments");
   }
 
-  /** Delete one comment, then discard its uploaded images. */
   async deleteComment(submittedFeedbackId: string, submittedCommentId: string): Promise<void> {
     const feedbackId = toStorableText(submittedFeedbackId);
     const commentId = toStorableText(submittedCommentId);
@@ -559,7 +557,6 @@ export class DrizzleSitepingStore implements DrizzleStore {
     return dataUrl;
   }
 
-  /** Warn, once per store, that screenshots and comment images are stored inline. */
   private warnInlineScreenshots(): void {
     if (this.inlineScreenshotWarned) return;
     this.inlineScreenshotWarned = true;

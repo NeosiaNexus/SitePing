@@ -731,7 +731,6 @@ describe("comment attachments — HTTP & webhooks", () => {
     expect(listed.feedbacks[0]?.comments?.[0]?.attachments).toEqual([{ url: PNG }, { url: PNG }]);
     expect(listed.feedbacks[0]?.comments?.[1]).not.toHaveProperty("attachments");
 
-    // 501 when store lacks commentAttachments or option disables it; beforeComment may strip them.
     for (const [h, expectAddCalls] of [
       [
         createSitepingHandler({

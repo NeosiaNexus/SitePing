@@ -11,10 +11,7 @@ import type { SitepingPrismaClient } from "../src/index.js";
  * relation (read only when `include`d, deleted with its feedback like
  * `onDelete: Cascade`), relations read in reverse insertion order unless the
  * `include` orders them, Prisma's rejection of a `skip` outside a signed
- * 64-bit integer, of a NULL filter on a JSON column (real Prisma wants
- * `Prisma.DbNull`, which the adapter cannot import), and of the
- * `SitepingComment.attachments` column on a client generated before it, and
- * PostgreSQL's refusal of text it cannot store. Ids are zero-padded so they sort in creation order, like
+ * 64-bit integer, and PostgreSQL's refusal of text it cannot store. Ids are zero-padded so they sort in creation order, like
  * the roughly time-ordered cuids the schema defaults to. Lets the published
  * conformance suite run against `PrismaStore` without a database.
  */
@@ -180,7 +177,6 @@ export class FakeCommentDelegate {
     if (this.rows.some((r) => r.clientId === data.clientId)) throw prismaError("P2002");
     const row: CommentRecord = {
       ...data,
-      // A column without a value reads NULL.
       ...(this.attachments && { attachments: data.attachments ?? null }),
       id: `cm-${String(++this.seq).padStart(6, "0")}`,
       feedbackId,
@@ -365,7 +361,6 @@ export class FakeFeedbackDelegate {
     return this.read(row, include);
   }
 
-  /** Like Prisma, an `include` is read before the row and its cascade go. */
   async delete({ where, include }: { where: { id: string }; include?: Include }): Promise<FeedbackRecord> {
     refuseUnstorableText(where);
     refuseJsonNullFilter(where);

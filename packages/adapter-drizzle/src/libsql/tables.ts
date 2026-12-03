@@ -107,8 +107,6 @@ export function createSitepingSqliteTables(names: SitepingTableNames = DEFAULT_S
       authorRole: text("author_role").$type<CommentAuthorRole>().notNull().default("client"),
       clientId: text("client_id").notNull(),
       createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-      // Images of the reply, `[{ url }]` in submission order: storage URLs, or the data URLs
-      // themselves without a `ScreenshotStorage`. NULL (never JSON `null` or `[]`) when none.
       attachments: text("attachments", { mode: "json" }).$type<CommentAttachment[]>(),
       // Posting index within the thread, assigned by the insert itself: breaks `createdAt`
       // ties so a thread reads in posting order. Rows the host application inserts without

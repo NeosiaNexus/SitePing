@@ -235,7 +235,6 @@ function detectActiveProvider(prisma: unknown): string | null {
   }
 }
 
-/** Whether the generated Prisma 5–7 client includes `SitepingComment.attachments`. */
 function detectCommentAttachments(prisma: unknown): boolean {
   try {
     const fields = (
@@ -274,7 +273,6 @@ export interface PrismaStoreOptions {
    * persisted inline on `Feedback.screenshotUrl` with a one-time warn.
    */
   screenshotStorage?: ScreenshotStorage | undefined;
-  /** Persist reply images in `SitepingComment.attachments` (auto-detected when omitted). */
   commentAttachments?: boolean | undefined;
   /**
    * Where degraded-but-handled situations are reported — a failed screenshot
@@ -398,9 +396,7 @@ export class PrismaStore implements SitepingStore {
   declare readonly addCommentIfAbsent?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentCreateOutcome>;
   /** Delete one comment from a feedback's thread — defined under the same condition as {@link addComment}. */
   declare readonly deleteComment?: (feedbackId: string, commentId: string) => Promise<void>;
-  /** Whether replies keep their images (requires `attachments` column and own write path). */
   readonly commentAttachments: boolean = false;
-  /** Whether `SitepingComment.attachments` exists — read during deletes even when new uploads are off. */
   private readonly hasAttachmentsColumn: boolean = false;
 
   constructor(prisma: SitepingPrismaClient, options: PrismaStoreOptions = {}) {
@@ -603,7 +599,7 @@ export class PrismaStore implements SitepingStore {
     });
   }
 
-  /** URLs of the stored screenshots (and comment images) in `projectName` — only fetched when a `delete` hook exists. */
+  /** URLs of the stored screenshots in `projectName` — only fetched when a `delete` hook can use them. */
   private async storedScreenshotUrls(projectName: string): Promise<string[]> {
     if (!this.screenshotStorage?.delete) return [];
     const rows = (await this.prisma.sitepingFeedback.findMany({
@@ -616,7 +612,6 @@ export class PrismaStore implements SitepingStore {
     return [...rows.map((row) => row.screenshotUrl).filter(isStoredScreenshotUrl), ...images];
   }
 
-  /** Read `attachments` URLs of matching comments (JSON NULL filters require `Prisma.DbNull`). */
   private async commentAttachmentUrls(
     comments: PrismaModelDelegate,
     where: Record<string, unknown>,
@@ -627,7 +622,6 @@ export class PrismaStore implements SitepingStore {
     return rows.map((row) => extractAttachmentUrls(row.attachments));
   }
 
-  /** Uploaded comment image URLs for `feedbackIds`, read in chunks. */
   private async storedCommentImageUrls(feedbackIds: readonly string[]): Promise<string[]> {
     const comments = this.prisma.sitepingComment;
     if (!comments || !this.hasAttachmentsColumn || !this.screenshotStorage?.delete) return [];
@@ -762,7 +756,6 @@ export class PrismaStore implements SitepingStore {
           authorEmail: data.authorEmail,
           authorRole: data.authorRole,
           clientId: data.clientId,
-          // Only with images: a client generated before the column refuses the key.
           ...(attachments && { attachments }),
         },
       })) as CommentRecord;
@@ -772,7 +765,6 @@ export class PrismaStore implements SitepingStore {
       try {
         stored = isStoreDuplicate(error) || attachments ? await this.findComment(comments, data.clientId) : null;
       } catch (lookupError) {
-        // Unknown whether the row committed: keep uploads rather than risk deleting live images.
         warnSafely(
           this.logger,
           attachments
@@ -1016,7 +1008,6 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>({
     new PrismaStore(prisma as NonNullable<typeof prisma>, {
       screenshotStorage,
       ...(typeof caseInsensitiveSearch === "boolean" ? { caseInsensitiveSearch } : {}),
-      // Forward handler switch to the built-in store (`false` disables, `true` vouches for the column).
       ...(typeof commentAttachments === "boolean" ? { commentAttachments } : {}),
       // The handler's logger reports the store's warnings too, when it takes them (console, winston…).
       ...(takesWarnings(serverOptions.logger) ? { logger: serverOptions.logger } : {}),

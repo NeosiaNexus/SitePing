@@ -19,9 +19,9 @@ export const PROTOCOL_HEADER_VALUE = String(SITEPING_PROTOCOL_VERSION);
 export const MAX_ANNOTATIONS_PER_FEEDBACK = 50;
 
 /**
- * Default `maxBodyBytes`: about twice the largest submission the validation
+ * Default `maxBodyBytes`: twice the largest submission the validation
  * accepts — a 1.5 MB screenshot, 50 annotations and full diagnostics come
- * to about 2 MB, and a reply's images to at most 2 MB of data URLs.
+ * to about 2 MB.
  */
 export const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 

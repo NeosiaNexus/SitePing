@@ -293,9 +293,11 @@ export type TranslationKey = keyof Translations;
 export interface Translations {
     "comments.delete": string;
     "comments.failed": string;
+    "comments.imageAlt": string;
     "comments.placeholder": string;
     "comments.send": string;
     "comments.title": string;
+    "comments.zoomImage": string;
     "drawer.anchor": string;
     "drawer.author": string;
     "drawer.browser": string;
@@ -368,8 +370,6 @@ export interface Translations {
     "type.change": string;
     "type.other": string;
     "type.question": string;
-    "comments.zoomImage": string;
-    "comments.imageAlt": string;
     "comments.team": string;
     "inbox.resultsCount": string;
 }

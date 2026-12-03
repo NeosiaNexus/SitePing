@@ -366,7 +366,6 @@ describe("buildThread — images", () => {
     expect(m.pending()).toHaveLength(0);
     expect(m.replies()[0]?.querySelector<HTMLImageElement>(".sp-comment-image img")?.src).toBe(PNG);
 
-    // Cap at 4, failed send preserves focus & aria-disabled, retry reuses clientId until images change.
     const r = attachMount();
     r.post.mockRejectedValue(new Error("offline"));
     await r.pick(img("1"), img("2"), img("3"), img("4"), img("5"));

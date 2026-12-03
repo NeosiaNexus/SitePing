@@ -216,7 +216,6 @@ export interface SitepingHandlerBaseOptions<Principal> {
     input: CommentPayload,
     context: SitepingRequestContext<Principal>,
   ): CommentPayload | Promise<CommentPayload>;
-  /** Allow comment image attachments when supported by the store (default `true`; `false` answers 501). */
   commentAttachments?: boolean | undefined;
   /**
    * Transform each record right before it is serialized in a response, e.g.

@@ -1,5 +1,3 @@
-/** Re-encodes reply images on a canvas (dropping metadata) and downscales to fit {@link TARGET_DATA_URL_LENGTH}. */
-
 import { COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH, MAX_COMMENT_ATTACHMENTS } from "@siteping/core";
 
 export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
@@ -57,7 +55,6 @@ export const browserImageCodec: ImageCodec<DecodedImage & { source: CanvasImageS
   },
 };
 
-/** Re-encode `file` to a data URL <= `target` (keeps small PNGs as PNG; otherwise JPEG). */
 export async function encodeCommentImage<Image extends DecodedImage>(
   file: Blob,
   codec: ImageCodec<Image>,
@@ -92,7 +89,6 @@ export async function encodeCommentImage<Image extends DecodedImage>(
   }
 }
 
-/** Image files from a clipboard paste or drop (`[]` when none). */
 export function imageFilesOf(data: DataTransfer | null): File[] {
   if (!data) return [];
   const files = Array.from(data.files ?? []);

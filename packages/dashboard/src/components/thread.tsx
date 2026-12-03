@@ -31,33 +31,37 @@ interface ThreadProps {
   onDelete: (commentId: string) => Promise<void>;
 }
 
-/** Safe reply images as click-to-zoom thumbnails; Esc zooms out without closing the drawer. */
 function CommentImages({ comment }: { comment: CommentRecord }): ReactElement | null {
   const { t } = useInboxUi();
-  const [zoomed, setZoomed] = useState<number | null>(null);
+  const [zoomed, setZoomed] = useState<string | null>(null);
   const urls = extractAttachmentUrls(comment.attachments).filter(isSafeImageUrl);
   if (urls.length === 0) return null;
+  const counts = new Map<string, number>();
+  const items = urls.map((url) => {
+    const n = (counts.get(url) ?? 0) + 1;
+    counts.set(url, n);
+    return { key: `${url}#${n}`, url };
+  });
   return (
     <ul className="spd-comment-images">
-      {urls.map((url, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: a reply's images never change order — two may share a URL.
-        <li key={index} className={zoomed === index ? "spd-comment-image-zoomed" : undefined}>
+      {items.map((item, index) => (
+        <li key={item.key} className={zoomed === item.key ? "spd-comment-image-zoomed" : undefined}>
           <button
             type="button"
             className="spd-comment-image"
-            aria-pressed={zoomed === index}
+            aria-pressed={zoomed === item.key}
             aria-label={t("comments.zoomImage")}
-            onClick={() => setZoomed(zoomed === index ? null : index)}
+            onClick={() => setZoomed(zoomed === item.key ? null : item.key)}
             onKeyDown={(e) => {
-              if (e.key === "Escape" && zoomed === index) {
+              if (e.key === "Escape" && zoomed === item.key) {
                 e.stopPropagation();
                 setZoomed(null);
               }
             }}
           >
             <img
-              src={url}
-              alt={tWithParams(t, "comments.imageAlt", { number: index + 1, count: urls.length })}
+              src={item.url}
+              alt={tWithParams(t, "comments.imageAlt", { number: index + 1, count: items.length })}
               loading="lazy"
               referrerPolicy="no-referrer"
             />

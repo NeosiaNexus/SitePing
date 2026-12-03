@@ -9,28 +9,40 @@ export interface CommentInsertTables {
   comments: Table & { id: Column; feedbackId: Column; position: Column; authorRole: Column; attachments: Column };
 }
 
-/** `WHERE` predicate matching `client` comments of `feedbackId`. */
 export function clientCommentsOfThread(comments: CommentInsertTables["comments"], feedbackId: string): SQL {
   return sql`${comments.feedbackId} = ${feedbackId} AND ${comments.authorRole} = 'client'`;
 }
 
-/** Shared `countClientComments`, `deleteComment`, and `findReferencedScreenshotUrls` for both dialects. */
+interface AttachmentQueryDb {
+  select(fields: Record<string, unknown>): {
+    from(t: Table): { where(c: SQL | undefined): Promise<Array<{ comments: number; attachedComments: number }>> };
+  };
+  selectDistinct(fields: Record<string, unknown>): {
+    from(t: Table | SQL): { where(c: SQL | undefined): Promise<Array<{ url: string | null }>> };
+  };
+  delete(t: Table): {
+    where(c: SQL | undefined): {
+      returning(fields: Record<string, unknown>): Promise<Array<{ attachments?: unknown }>>;
+    };
+  };
+}
+
 export function sharedAttachmentGateway(
-  // biome-ignore lint/suspicious/noExplicitAny: PG and SQLite drizzle databases share this query builder shape.
-  db: any,
+  db: unknown,
   { feedbacks, comments }: CommentInsertTables,
   dialect: { uploadedAttachments: SQL<string | null>; attachmentUrl: SQL<string | null>; fromAttachments: SQL },
 ): Pick<SitepingSqlGateway, "countClientComments" | "deleteComment" | "findReferencedScreenshotUrls"> {
+  const q = db as AttachmentQueryDb;
   return {
     async countClientComments(feedbackId) {
-      const [counts] = await db
+      const [counts] = await q
         .select({ comments: count(), attachedComments: count(comments.attachments) })
         .from(comments)
         .where(clientCommentsOfThread(comments, feedbackId));
       return { comments: counts?.comments ?? 0, attachedComments: counts?.attachedComments ?? 0 };
     },
     async deleteComment(feedbackId, commentId, { collectScreenshotUrls }) {
-      const [deleted] = await db
+      const [deleted] = await q
         .delete(comments)
         .where(and(eq(comments.id, commentId), eq(comments.feedbackId, feedbackId)))
         .returning(
@@ -40,12 +52,12 @@ export function sharedAttachmentGateway(
     },
     async findReferencedScreenshotUrls(screenshotUrls) {
       const urls = [...screenshotUrls];
-      const [fbRows, cmRows]: [Array<{ url: string | null }>, Array<{ url: string | null }>] = await Promise.all([
-        db
+      const [fbRows, cmRows] = await Promise.all([
+        q
           .selectDistinct({ url: feedbacks.screenshotUrl })
           .from(feedbacks)
           .where(inArray(feedbacks.screenshotUrl, urls)),
-        db
+        q
           .selectDistinct({ url: dialect.attachmentUrl })
           .from(dialect.fromAttachments)
           .where(inArray(dialect.attachmentUrl, urls)),
@@ -55,7 +67,6 @@ export function sharedAttachmentGateway(
   };
 }
 
-/** Values and guard of an atomic comment insert-select enforcing existence and `client` caps. */
 export function guardedCommentInsert(
   { feedbacks, comments }: CommentInsertTables,
   comment: CommentRecord,

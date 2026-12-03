@@ -239,7 +239,6 @@ export type GenericWebhookDeletionPayload = SitepingDeletionTarget;
  */
 export type GenericWebhookCommentPayload = Prettify<
   Serialized<Omit<SitepingCreatedComment, "clientId" | "attachments">> & {
-    /** The reply's images — left out when it has none. Inline data URLs when the store has no `ScreenshotStorage`. */
     attachments?: CommentAttachment[] | undefined;
   }
 >;
@@ -417,7 +416,6 @@ function buildSlackDeletionPayload(target: SitepingDeletionTarget): SlackWebhook
   ]);
 }
 
-/** Image count summary for chat webhooks (never URLs, which may be large inline data URLs). */
 function attachmentCount(comment: SitepingCreatedComment): string | null {
   const n = commentFields(comment).attachments?.length ?? 0;
   return n === 0 ? null : n === 1 ? "1 image attached" : `${n} images attached`;
