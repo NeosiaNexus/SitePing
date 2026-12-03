@@ -51,7 +51,10 @@ function CommentImages({ comment }: { comment: CommentRecord }): ReactElement | 
             className="spd-comment-image"
             aria-pressed={zoomed === item.key}
             aria-label={t("comments.zoomImage")}
-            onClick={() => setZoomed(zoomed === item.key ? null : item.key)}
+            onClick={(e) => {
+              e.currentTarget.focus();
+              setZoomed(zoomed === item.key ? null : item.key);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Escape" && zoomed === item.key) {
                 e.stopPropagation();

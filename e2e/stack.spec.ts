@@ -399,6 +399,84 @@ test.describe("Discussion thread across the widget and the inbox", () => {
     expect(after?.id).toBe(seeded.id);
     expect(after?.comments?.map((c) => c.body)).toEqual(["Done in the next deploy"]);
   });
+
+  test("a reviewer attaches an image to a reply in the widget and the inbox displays and zooms it", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const project = projectFor(testInfo);
+    await seed(request, project, "Broken layout");
+    await openWidgetThread(page, project);
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.evaluate(() => {
+        document
+          .querySelector("siteping-widget")
+          ?.shadowRoot?.querySelector<HTMLButtonElement>(".sp-thread-attach")
+          ?.click();
+      }),
+    ]);
+    await chooser.setFiles({ name: "shot.png", mimeType: "image/png", buffer: png });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            document.querySelector("siteping-widget")?.shadowRoot?.querySelectorAll(".sp-thread-pending img").length ??
+            0,
+        ),
+      )
+      .toBe(1);
+
+    const posted = page.waitForResponse((r) => r.url().startsWith(API) && r.request().method() === "POST");
+    await page.evaluate(() => {
+      const shadow = document.querySelector("siteping-widget")?.shadowRoot;
+      const input = shadow?.querySelector<HTMLTextAreaElement>(".sp-detail textarea");
+      if (input) input.value = "See attached screenshot";
+      shadow?.querySelector<HTMLButtonElement>(".sp-thread-foot .sp-btn-primary")?.click();
+    });
+    expect((await posted).status()).toBe(201);
+
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const btn = document
+            .querySelector("siteping-widget")
+            ?.shadowRoot?.querySelector<HTMLButtonElement>(".sp-comment-image");
+          const img = btn?.querySelector("img");
+          if (!btn || !img) return null;
+          btn.click();
+          return {
+            src: img.src.startsWith("data:image/png;base64,"),
+            referrer: img.getAttribute("referrerpolicy"),
+            expanded: btn.getAttribute("aria-expanded"),
+          };
+        }),
+      )
+      .toEqual({ src: true, referrer: "no-referrer", expanded: "true" });
+
+    const [stored] = await listFeedbacks(request, project);
+    const attachments = (stored?.comments?.[0] as { attachments?: Array<{ url: string }> } | undefined)?.attachments;
+    expect(attachments).toHaveLength(1);
+    expect(attachments?.[0]?.url.startsWith("data:image/png;base64,")).toBe(true);
+
+    await openInbox(page, { project, author: "Studio" });
+    await page.locator(".spd-list").focus();
+    await page.keyboard.press("j");
+    await page.keyboard.press("Enter");
+    const drawer = page.getByRole("region", { name: /Feedback details/ });
+    const thumb = drawer.locator(".spd-comment-image").first();
+    await expect(thumb.locator("img")).toHaveAttribute("referrerpolicy", "no-referrer");
+    await thumb.click();
+    await expect(thumb).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(thumb).toHaveAttribute("aria-pressed", "false");
+    await expect(drawer).toBeVisible();
+  });
 });
 
 test.describe("Typing in the widget's reply box", () => {
