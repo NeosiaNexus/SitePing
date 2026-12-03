@@ -18,6 +18,7 @@ import { applyFeedbackFilters } from "./filters.js";
 import type {
   AnnotationCreateInput,
   AnnotationRecord,
+  CommentAttachment,
   CommentCreateInput,
   CommentCreateOutcome,
   CommentRecord,
@@ -29,7 +30,13 @@ import type {
   FeedbackUpdateInput,
   SitepingStore,
 } from "./types.js";
-import { MAX_COMMENTS_PER_FEEDBACK, StoreDuplicateError, StoreLimitError, StoreNotFoundError } from "./types.js";
+import {
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENTS_PER_FEEDBACK,
+  StoreDuplicateError,
+  StoreLimitError,
+  StoreNotFoundError,
+} from "./types.js";
 
 // ---------------------------------------------------------------------------
 // Record construction
@@ -69,10 +76,15 @@ export function buildAnnotationRecord(
   };
 }
 
-/** Build a persisted `CommentRecord` from its create input — stamps identity, thread and timestamp. */
+/**
+ * Build a persisted `CommentRecord` from its create input — stamps identity,
+ * thread and timestamp. Its images are the store's to persist: the record
+ * holds `ctx.attachments` when given (`null` for none), and no
+ * `attachments` key otherwise.
+ */
 export function buildCommentRecord(
   input: CommentCreateInput,
-  ctx: { id: string; feedbackId: string; now?: Date },
+  ctx: { id: string; feedbackId: string; now?: Date; attachments?: CommentAttachment[] | null },
 ): CommentRecord {
   return {
     id: ctx.id,
@@ -83,6 +95,7 @@ export function buildCommentRecord(
     authorRole: input.authorRole,
     clientId: input.clientId,
     createdAt: ctx.now ?? new Date(),
+    ...(ctx.attachments !== undefined && { attachments: ctx.attachments }),
   };
 }
 
@@ -164,6 +177,14 @@ export interface CollectionStoreBackend {
    * gains them — over storage never written for them — on an engine update.
    */
   comments?: boolean | undefined;
+  /**
+   * With `comments`, keep the images of a reply too (`commentAttachments`):
+   * inline, as the data URLs themselves on `CommentRecord.attachments`, and
+   * bounded by `MAX_ATTACHED_COMMENTS_PER_FEEDBACK`. Opt in once `persist`
+   * can hold them — up to `COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH` characters
+   * a reply: a write it cannot hold fails, and the reply is not stored.
+   */
+  commentAttachments?: boolean | undefined;
 }
 
 /**
@@ -352,7 +373,23 @@ export function createCollectionStore(
         throw new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
       }
 
-      const comment = buildCommentRecord(data, { id: backend.generateId(), feedbackId });
+      const images = backend.commentAttachments ? (data.attachments ?? []) : [];
+      if (
+        images.length > 0 &&
+        data.authorRole === "client" &&
+        thread.filter((c) => c.authorRole === "client" && (c.attachments?.length ?? 0) > 0).length >=
+          MAX_ATTACHED_COMMENTS_PER_FEEDBACK
+      ) {
+        throw new StoreLimitError(
+          `A thread holds at most ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK} client comments with attachments`,
+        );
+      }
+
+      const comment = buildCommentRecord(data, {
+        id: backend.generateId(),
+        feedbackId,
+        ...(images.length > 0 && { attachments: images.map(({ dataUrl }) => ({ url: dataUrl })) }),
+      });
       const updated: FeedbackRecord = { ...current, comments: [...thread, comment] };
       await backend.persist(feedbacks.map((f) => (f === current ? updated : f)));
       return { comment, created: true };
@@ -360,6 +397,8 @@ export function createCollectionStore(
 
   return {
     ...store,
+
+    ...(backend.commentAttachments && { commentAttachments: true }),
 
     addCommentIfAbsent,
 

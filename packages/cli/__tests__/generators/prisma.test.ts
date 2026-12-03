@@ -159,6 +159,7 @@ model SitepingComment {
   authorRole  String           @default("client")
   clientId    String           @unique
   createdAt   DateTime         @default(now())
+  attachments Json?
 
   @@index([feedbackId, createdAt])
 }
@@ -538,7 +539,7 @@ describe("syncPrismaModels", () => {
       writeFileSync(schemaPath, source);
 
       const message =
-        "SQL Server is not supported: Prisma's SQL Server connector has no Json type, which SitepingFeedback.screenshotRegion and SitepingFeedback.diagnostics use.";
+        "SQL Server is not supported: Prisma's SQL Server connector has no Json type, which SitepingFeedback.screenshotRegion, SitepingFeedback.diagnostics and SitepingComment.attachments use.";
       expect(() => syncPrismaModels(schemaPath)).toThrow(message);
       expect(() => diffPrismaSchema(schemaPath)).toThrow(message);
       expect(readFileSync(schemaPath, "utf-8")).toBe(source);

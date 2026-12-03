@@ -171,6 +171,32 @@ export interface Translations {
   "comments.full": string;
   /** Badge on a reply from the project team. */
   "comments.team": string;
+  /** The composer's button that picks images to attach to the reply. */
+  "comments.attach": string;
+  /** Accessible name of the list of images attached to the draft. */
+  "comments.attached": string;
+  /** Alt text of an attached image — `{number}` of `{count}`. */
+  "comments.imageAlt": string;
+  /** Accessible name of the button taking image `{number}` off the draft. */
+  "comments.removeImage": string;
+  /** Announced once images are attached — `{count}` of at most `{max}`. */
+  "comments.imageAdded": string;
+  /** Announced when an image is taken off the draft. */
+  "comments.imageRemoved": string;
+  /** Announced while picked images are being prepared. */
+  "comments.imagePreparing": string;
+  /** More images than a reply takes — at most `{max}`. */
+  "comments.imageLimit": string;
+  /** A file that is not a JPEG, PNG or WebP image. */
+  "comments.imageError.type": string;
+  /** An image too large to attach. */
+  "comments.imageError.size": string;
+  /** An image the browser could not read. */
+  "comments.imageError.decode": string;
+  /** Images sent without any text. */
+  "comments.needsText": string;
+  /** A reply with images refused: the thread holds its most replies with images. */
+  "comments.imagesFull": string;
 
   // Keyboard shortcuts overlay
   "shortcuts.title": string;

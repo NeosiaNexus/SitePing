@@ -73,6 +73,8 @@ export const it: Translations = {
   "comments.send": "Invia",
   "comments.delete": "Elimina risposta",
   "comments.failed": "Si è verificato un errore. Riprova.",
+  "comments.imageAlt": "Immagine allegata {number} di {count}",
+  "comments.zoomImage": "Ingrandisci immagine",
 
   // Keyboard hints
   "hints.navigate": "naviga",

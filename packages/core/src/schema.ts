@@ -206,6 +206,9 @@ const _SITEPING_MODELS = {
       authorRole: { type: "String", default: '"client"' },
       clientId: { type: "String", isUnique: true, maxLength: CLIENT_ID_MAX_LENGTH },
       createdAt: { type: "DateTime", default: "now()" },
+      // `[{ url }]` — storage URLs, or the data URLs themselves when no
+      // `ScreenshotStorage` is plugged in. NULL when the comment has none.
+      attachments: { type: "Json", optional: true },
     },
     // A thread is read oldest first, one feedback at a time.
     indexes: [{ fields: ["feedbackId", "createdAt"] }],

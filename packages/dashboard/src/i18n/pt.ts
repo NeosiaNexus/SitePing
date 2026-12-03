@@ -72,6 +72,8 @@ export const pt: Translations = {
   "comments.send": "Enviar",
   "comments.delete": "Excluir resposta",
   "comments.failed": "Algo deu errado. Tente novamente.",
+  "comments.imageAlt": "Imagem anexada {number} de {count}",
+  "comments.zoomImage": "Ampliar imagem",
 
   // Hints
   "hints.navigate": "navegar",

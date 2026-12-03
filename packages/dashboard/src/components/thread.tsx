@@ -1,7 +1,14 @@
-import { COMMENT_BODY_MAX_LENGTH, type CommentRecord, type FeedbackRecord, newClientId } from "@siteping/core";
+import {
+  COMMENT_BODY_MAX_LENGTH,
+  type CommentRecord,
+  type FeedbackRecord,
+  isSafeImageUrl,
+  newClientId,
+} from "@siteping/core";
 import type { ReactElement, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useId, useRef, useState } from "react";
 import { formatAbsolute, formatRelativeTime, toDateTimeAttr } from "../format.js";
+import { tWithParams } from "../i18n/index.js";
 import { useInboxUi } from "./context.js";
 import { TrashIcon } from "./icons.js";
 
@@ -21,6 +28,49 @@ interface ThreadProps {
   canDelete: (comment: CommentRecord) => boolean;
   onAdd: (body: string, clientId: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
+}
+
+/**
+ * A reply's images, as the client attached them from the widget: the ones
+ * safe to render (`isSafeImageUrl` — a store can hold any string), each a
+ * thumbnail that zooms in place like the evidence card. Esc zooms out
+ * without closing the drawer.
+ */
+function CommentImages({ comment }: { comment: CommentRecord }): ReactElement | null {
+  const { t } = useInboxUi();
+  const [zoomed, setZoomed] = useState<number | null>(null);
+  const urls = (comment.attachments ?? []).map((attachment) => attachment.url).filter(isSafeImageUrl);
+  if (urls.length === 0) return null;
+  return (
+    <ul className="spd-comment-images">
+      {urls.map((url, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a reply's images never change order — two may share a URL.
+        <li key={index} className={zoomed === index ? "spd-comment-image-zoomed" : undefined}>
+          <button
+            type="button"
+            className="spd-comment-image"
+            aria-pressed={zoomed === index}
+            aria-label={t("comments.zoomImage")}
+            onClick={() => setZoomed(zoomed === index ? null : index)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && zoomed === index) {
+                event.stopPropagation();
+                setZoomed(null);
+              }
+            }}
+          >
+            <img
+              src={url}
+              alt={tWithParams(t, "comments.imageAlt", { number: index + 1, count: urls.length })}
+              loading="lazy"
+              // Like the evidence card: the storage host never learns which page views which feedback.
+              referrerPolicy="no-referrer"
+            />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /**
@@ -160,6 +210,7 @@ export function Thread({ record, canComment, canDelete, onAdd, onDelete }: Threa
               </div>
             ) : null}
             <p className="spd-message">{comment.body}</p>
+            <CommentImages comment={comment} />
           </li>
         ))}
       </ol>

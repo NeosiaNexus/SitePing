@@ -7,12 +7,16 @@
 Runtime exports (ESM and CJS):
 
 - `CLOSED_FEEDBACK_STATUSES: object`
+- `COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH: number`
+- `COMMENT_ATTACHMENT_MAX_LENGTH: number`
 - `COMMENT_AUTHOR_ROLES: object`
 - `CONSOLE_DIAGNOSTIC_LEVELS: object`
 - `DEFAULT_PAGE_LIMIT: number`
 - `FEEDBACK_STATUSES: object`
 - `FEEDBACK_TYPES: object`
+- `MAX_ATTACHED_COMMENTS_PER_FEEDBACK: number`
 - `MAX_COMMENTS_PER_FEEDBACK: number`
+- `MAX_COMMENT_ATTACHMENTS: number`
 - `MAX_PAGE_LIMIT: number`
 - `OPEN_FEEDBACK_STATUSES: object`
 - `StoreDuplicateError: function`
@@ -118,6 +122,10 @@ export const CLOSED_FEEDBACK_STATUSES: readonly [
     "wont_fix"
 ];
 
+export const COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH = 2000000;
+
+export const COMMENT_ATTACHMENT_MAX_LENGTH = 1500000;
+
 export const COMMENT_AUTHOR_ROLES: readonly [
     "client",
     "team"
@@ -135,15 +143,25 @@ export type ClosedFeedbackStatus = (typeof CLOSED_FEEDBACK_STATUSES)[number];
 export type CollectionStore = SitepingStore & Required<Pick<SitepingStore, "verifyProjectOwnership">>;
 
 export interface CollectionStoreBackend {
+    commentAttachments?: boolean | undefined;
     comments?: boolean | undefined;
     generateId(): string;
     load(): FeedbackRecord[] | Promise<FeedbackRecord[]>;
     persist(feedbacks: FeedbackRecord[]): Promise<void> | void;
 }
 
+export interface CommentAttachment {
+    url: string;
+}
+
+export interface CommentAttachmentInput {
+    dataUrl: string;
+}
+
 export type CommentAuthorRole = (typeof COMMENT_AUTHOR_ROLES)[number];
 
 export interface CommentCreateInput {
+    attachments?: CommentAttachmentInput[] | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -157,6 +175,7 @@ export interface CommentCreateOutcome {
 }
 
 export interface CommentRecord {
+    attachments?: CommentAttachment[] | null | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -167,7 +186,8 @@ export interface CommentRecord {
     id: string;
 }
 
-export type CommentResponse = Prettify<Serialized<Omit<CommentRecord, "clientId">> & {
+export type CommentResponse = Prettify<Serialized<Omit<CommentRecord, "attachments" | "clientId">> & {
+    attachments?: CommentAttachment[] | undefined;
     permissions?: CommentPermissions | undefined;
 }>;
 
@@ -321,7 +341,11 @@ export interface FilterResult {
     total: number;
 }
 
+export const MAX_ATTACHED_COMMENTS_PER_FEEDBACK = 10;
+
 export const MAX_COMMENTS_PER_FEEDBACK = 100;
+
+export const MAX_COMMENT_ATTACHMENTS = 4;
 
 export const MAX_PAGE_LIMIT = 100;
 
@@ -375,6 +399,7 @@ export type Serialized<T> = {
 };
 
 export interface SitepingCapabilities {
+    commentAttachments?: boolean | undefined;
     comments: boolean;
     deleteComments?: boolean | undefined;
 }
@@ -382,6 +407,7 @@ export interface SitepingCapabilities {
 export interface SitepingStore {
     addComment?(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent?(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
+    readonly commentAttachments?: boolean | undefined;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent?(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -427,6 +453,7 @@ export function buildAnnotationRecord(input: AnnotationCreateInput, ctx: {
 }): AnnotationRecord;
 
 export function buildCommentRecord(input: CommentCreateInput, ctx: {
+    attachments?: CommentAttachment[] | null;
     feedbackId: string;
     id: string;
     now?: Date;

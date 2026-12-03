@@ -1,4 +1,5 @@
 import {
+  type CommentAttachment,
   type CommentCreateInput,
   type CommentCreateOutcome,
   type CommentRecord,
@@ -14,6 +15,7 @@ import {
   isStoreDuplicate,
   isStoreNotFound,
   isUnreachableOffset,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
   MAX_COMMENTS_PER_FEEDBACK,
   SCREENSHOT_DELETE_CONCURRENCY,
   type ScreenshotStorage,
@@ -24,6 +26,7 @@ import {
   StoreDuplicateError,
   StoreLimitError,
   StoreNotFoundError,
+  StorePersistenceError,
   StoreValueTooLongError,
   screenshotMimeType,
   settleWithConcurrencyLimit,
@@ -232,6 +235,33 @@ function detectActiveProvider(prisma: unknown): string | null {
   }
 }
 
+/** Internal shape used to probe `PrismaClient` for its data model. */
+interface PrismaDataModelProbe {
+  _runtimeDataModel?: { models?: Record<string, { fields?: ReadonlyArray<{ name?: unknown }> } | undefined> };
+}
+
+/**
+ * Whether the generated client knows `SitepingComment.attachments` — a
+ * client generated before `npx @siteping/cli sync` added the column would
+ * refuse it. Reads the runtime data model every Prisma 5–7 client carries,
+ * which is no public API: `false` when it cannot tell.
+ */
+function detectCommentAttachments(prisma: unknown): boolean {
+  try {
+    const fields = (prisma as PrismaDataModelProbe | null | undefined)?._runtimeDataModel?.models?.SitepingComment
+      ?.fields;
+    return Array.isArray(fields) && fields.some((field) => field?.name === "attachments");
+  } catch {
+    return false;
+  }
+}
+
+/** The `url`s of a stored `attachments` JSON value — `[]` for NULL or anything unexpected. */
+function attachmentUrls(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => (hasOwn(item, "url") && typeof item.url === "string" ? [item.url] : []));
+}
+
 /**
  * Options accepted by `PrismaStore`.
  */
@@ -259,6 +289,17 @@ export interface PrismaStoreOptions {
    * persisted inline on `Feedback.screenshotUrl` with a one-time warn.
    */
   screenshotStorage?: ScreenshotStorage | undefined;
+  /**
+   * Whether replies keep their images (`SitepingStore.commentAttachments`),
+   * in the `SitepingComment.attachments` column. When omitted, detected from
+   * the generated client: on once it was generated from a schema `npx
+   * @siteping/cli sync` gave the column, off otherwise — the store then never
+   * reads nor writes it, so an older schema keeps working. Pass `true` when
+   * the client hides its data model (some `$extends` wrappers), `false` to
+   * turn them off. Images go through `screenshotStorage` like screenshots,
+   * inline without one.
+   */
+  commentAttachments?: boolean | undefined;
   /**
    * Where degraded-but-handled situations are reported — a failed screenshot
    * upload or cleanup, screenshots stored inline. Defaults to `console`; a
@@ -345,7 +386,9 @@ function isStoredScreenshotUrl(url: unknown): url is string {
  * Pass `screenshotStorage` to externalise screenshots (S3, R2, B2, …) — the
  * widget's data URL is uploaded and only the returned URL is persisted, so
  * the database stays small. Without `screenshotStorage`, the data URL is
- * persisted inline (logged once on first use as a heads-up).
+ * persisted inline (logged once on first use as a heads-up). The images of
+ * a reply take the same path once the schema has
+ * `SitepingComment.attachments` (see `PrismaStoreOptions.commentAttachments`).
  *
  * Text a database may refuse — NUL, an unpaired surrogate — is replaced by
  * U+FFFD in everything the store writes or looks up (`toStorableText`), as
@@ -381,6 +424,13 @@ export class PrismaStore implements SitepingStore {
   declare readonly addCommentIfAbsent?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentCreateOutcome>;
   /** Delete one comment from a feedback's thread — defined under the same condition as {@link addComment}. */
   declare readonly deleteComment?: (feedbackId: string, commentId: string) => Promise<void>;
+  /**
+   * Whether replies keep their images — with the comment model, when the
+   * client has the `attachments` column (or `PrismaStoreOptions.commentAttachments`
+   * says so) and this store's own insert is the write path: a subclass's own
+   * `addComment` is not known to keep them.
+   */
+  readonly commentAttachments: boolean;
 
   constructor(prisma: SitepingPrismaClient, options: PrismaStoreOptions = {}) {
     this.prisma = prisma;
@@ -392,10 +442,14 @@ export class PrismaStore implements SitepingStore {
       // A subclass that overrides `addComment` alone keeps it as the write
       // path: an `addCommentIfAbsent` derived beside it would bypass it. One
       // that overrides `addCommentIfAbsent` gets an `addComment` built on it.
+      const ownWritePath = !this.addComment && !this.addCommentIfAbsent;
       if (!this.addComment) this.addCommentIfAbsent ??= (id, data) => this.insertComment(comments, id, data);
       const addCommentIfAbsent = this.addCommentIfAbsent;
       if (addCommentIfAbsent) this.addComment ??= async (id, data) => (await addCommentIfAbsent(id, data)).comment;
       this.deleteComment ??= (feedbackId, commentId) => this.removeComment(comments, feedbackId, commentId);
+      this.commentAttachments = ownWritePath && (options.commentAttachments ?? detectCommentAttachments(prisma));
+    } else {
+      this.commentAttachments = false;
     }
     if (typeof options.caseInsensitiveSearch === "boolean") {
       this.caseInsensitiveSearch = options.caseInsensitiveSearch;
@@ -543,7 +597,7 @@ export class PrismaStore implements SitepingStore {
       this.inlineFallbackWarned = true;
       warnSafely(
         this.logger,
-        "[siteping] PrismaStore: no `screenshotStorage` configured — base64 data URLs are persisted inline on Feedback.screenshotUrl. Configure a ScreenshotStorage (S3/R2/…) for production.",
+        "[siteping] PrismaStore: no `screenshotStorage` configured — base64 data URLs are persisted inline on Feedback.screenshotUrl (and SitepingComment.attachments). Configure a ScreenshotStorage (S3/R2/…) for production.",
         {},
       );
     }
@@ -579,14 +633,46 @@ export class PrismaStore implements SitepingStore {
     });
   }
 
-  /** URLs of the stored screenshots in `projectName` — only fetched when a `delete` hook can use them. */
-  private async storedScreenshotUrls(projectName: string): Promise<string[]> {
+  /**
+   * URLs of the stored screenshots in `projectName`, and of its comments'
+   * images — only fetched when a `delete` hook can use them.
+   */
+  private async storedProjectUrls(projectName: string): Promise<string[]> {
     if (!this.screenshotStorage?.delete) return [];
+    if (!this.commentAttachments) {
+      const rows = (await this.prisma.sitepingFeedback.findMany({
+        where: { projectName, screenshotUrl: { not: null } },
+        select: { screenshotUrl: true },
+      })) as ReadonlyArray<{ screenshotUrl: string | null }>;
+      return rows.map((row) => row.screenshotUrl).filter(isStoredScreenshotUrl);
+    }
     const rows = (await this.prisma.sitepingFeedback.findMany({
-      where: { projectName, screenshotUrl: { not: null } },
-      select: { screenshotUrl: true },
-    })) as ReadonlyArray<{ screenshotUrl: string | null }>;
-    return rows.map((row) => row.screenshotUrl).filter(isStoredScreenshotUrl);
+      where: { projectName },
+      select: { id: true, screenshotUrl: true },
+    })) as ReadonlyArray<{ id: string; screenshotUrl: string | null }>;
+    const images = await this.storedCommentImageUrls(rows.map((row) => row.id));
+    return [...rows.map((row) => row.screenshotUrl).filter(isStoredScreenshotUrl), ...images];
+  }
+
+  /**
+   * URLs of the uploaded images in the threads of `feedbackIds`, read
+   * {@link PROJECT_DELETE_CHUNK_SIZE} feedbacks at a time — only when a
+   * `delete` hook can use them. Every comment's `attachments` is read and
+   * sifted here: a JSON column filters on NULL only through `Prisma.DbNull`,
+   * which this package cannot import.
+   */
+  private async storedCommentImageUrls(feedbackIds: readonly string[]): Promise<string[]> {
+    const comments = this.prisma.sitepingComment;
+    if (!comments || !this.commentAttachments || !this.screenshotStorage?.delete) return [];
+    const urls: string[] = [];
+    for (let start = 0; start < feedbackIds.length; start += PROJECT_DELETE_CHUNK_SIZE) {
+      const rows = (await comments.findMany({
+        where: { feedbackId: { in: feedbackIds.slice(start, start + PROJECT_DELETE_CHUNK_SIZE) } },
+        select: { attachments: true },
+      })) as ReadonlyArray<{ attachments?: unknown }>;
+      for (const row of rows) urls.push(...attachmentUrls(row.attachments).filter(isStoredScreenshotUrl));
+    }
+    return urls;
   }
 
   async findByClientId(clientId: string): Promise<FeedbackRecord | null> {
@@ -658,12 +744,18 @@ export class PrismaStore implements SitepingStore {
 
   /**
    * Insert a comment. A replayed `clientId` returns the stored comment, looked
-   * up first so a replay never runs into the thread cap; a concurrent replay
-   * that wins the insert race surfaces as P2002 and is read back the same
-   * way. The `connect` turns a missing feedback into Prisma's P2025 on every
-   * provider, rather than each database's own foreign-key error. The cap on
-   * `client` comments is a count before the insert, so posts racing for the
-   * last free slot may overshoot it; a `team` comment skips it.
+   * up first so a replay never runs into the thread cap — nor uploads its
+   * images again; a concurrent replay that wins the insert race surfaces as
+   * P2002 and is read back the same way. The `connect` turns a missing
+   * feedback into Prisma's P2025 on every provider, rather than each
+   * database's own foreign-key error. The cap on `client` comments is a count
+   * before the insert, so posts racing for the last free slot may overshoot
+   * it; a `team` comment skips it.
+   *
+   * A reply with images (`commentAttachments`) is checked before any upload
+   * — its feedback exists, the thread has room — then each image is uploaded
+   * and the comment inserted with their URLs. An image that cannot be stored
+   * fails the reply whole: never a comment without the images it was sent.
    */
   private async insertComment(
     comments: PrismaModelDelegate,
@@ -681,6 +773,16 @@ export class PrismaStore implements SitepingStore {
       throw new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
     }
 
+    const images = this.commentAttachments ? (data.attachments ?? []) : [];
+    let urls: string[] | null = null;
+    if (images.length > 0) {
+      await this.admitImages(comments, feedbackId, data);
+      urls = await this.storeImages(
+        images.map((image) => image.dataUrl),
+        feedbackId,
+      );
+    }
+
     try {
       const comment = (await comments.create({
         data: {
@@ -690,14 +792,83 @@ export class PrismaStore implements SitepingStore {
           authorEmail: data.authorEmail,
           authorRole: data.authorRole,
           clientId: data.clientId,
+          // Only with images: a client generated before the column refuses the key.
+          ...(urls && { attachments: urls.map((url): CommentAttachment => ({ url })) }),
         },
       })) as CommentRecord;
       return { comment, created: true };
     } catch (error) {
-      const winner = isStoreDuplicate(error) ? await this.findComment(comments, data.clientId) : null;
+      let winner: CommentRecord | null = null;
+      try {
+        winner = isStoreDuplicate(error) ? await this.findComment(comments, data.clientId) : null;
+      } finally {
+        // This attempt's uploads belong to no row — unless the winner's
+        // (a storage that broke URL ownership) references them.
+        if (urls) {
+          const kept = new Set(attachmentUrls(winner?.attachments));
+          await this.discardScreenshots(urls.filter((url) => !kept.has(url)));
+        }
+      }
       if (winner) return { comment: winner, created: false };
       throw toStoreError(error);
     }
+  }
+
+  /**
+   * Refuse a reply with images before anything is uploaded: its feedback
+   * must exist, and a `client` one must find the thread holding fewer than
+   * {@link MAX_ATTACHED_COMMENTS_PER_FEEDBACK} `client` comments with images
+   * — counted here, as a JSON column filters on NULL only through
+   * `Prisma.DbNull`. Like the comment cap, racing posts may overshoot it.
+   */
+  private async admitImages(
+    comments: PrismaModelDelegate,
+    feedbackId: string,
+    data: CommentCreateInput,
+  ): Promise<void> {
+    const feedback = await this.prisma.sitepingFeedback.findUnique({
+      where: { id: feedbackId },
+      select: { id: true },
+    });
+    if (!feedback) throw new StoreNotFoundError();
+    if (data.authorRole !== "client") return;
+    const thread = (await comments.findMany({
+      where: { feedbackId, authorRole: "client" },
+      select: { attachments: true },
+    })) as ReadonlyArray<{ attachments?: unknown }>;
+    if (
+      thread.filter((row) => attachmentUrls(row.attachments).length > 0).length >= MAX_ATTACHED_COMMENTS_PER_FEEDBACK
+    ) {
+      throw new StoreLimitError(
+        `A thread holds at most ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK} client comments with attachments`,
+      );
+    }
+  }
+
+  /**
+   * The URLs to store a reply's images under: uploaded one at a time through
+   * the `screenshotStorage`, or the data URLs themselves without one. A failed
+   * upload discards the ones before it and throws `StorePersistenceError`.
+   */
+  private async storeImages(dataUrls: string[], feedbackId: string): Promise<string[]> {
+    const storage = this.screenshotStorage;
+    if (!storage) {
+      this.inlineScreenshot(dataUrls[0] ?? null);
+      return dataUrls;
+    }
+    const uploaded: string[] = [];
+    for (const dataUrl of dataUrls) {
+      try {
+        const { url } = await storage.upload(dataUrl, { feedbackId, mimeType: screenshotMimeType(dataUrl) });
+        uploaded.push(url);
+      } catch (error) {
+        await this.discardScreenshots(uploaded);
+        throw new StorePersistenceError("Could not store a comment image — the comment was not saved", {
+          cause: error,
+        });
+      }
+    }
+    return uploaded;
   }
 
   private async findComment(comments: PrismaModelDelegate, clientId: string): Promise<CommentRecord | null> {
@@ -706,34 +877,49 @@ export class PrismaStore implements SitepingStore {
 
   /**
    * Delete one comment. Both ids go in one `deleteMany`, so a comment of
-   * another thread and an unknown one are the same zero-row miss.
+   * another thread and an unknown one are the same zero-row miss. Its
+   * uploaded images are read first and discarded once the row is gone.
    */
   private async removeComment(comments: PrismaModelDelegate, feedbackId: string, commentId: string): Promise<void> {
     const where = { id: toStorableText(commentId), feedbackId: toStorableText(feedbackId) };
+    const images =
+      this.commentAttachments && this.screenshotStorage?.delete
+        ? (
+            (await comments.findMany({ where, select: { attachments: true } })) as ReadonlyArray<{
+              attachments?: unknown;
+            }>
+          ).flatMap((row) => attachmentUrls(row.attachments))
+        : [];
     const { count } = (await comments.deleteMany({ where })) as { count: number };
     if (count === 0) throw new StoreNotFoundError();
+    await this.discardScreenshots(images);
   }
 
   async deleteFeedback(id: string): Promise<void> {
-    let deleted: { screenshotUrl?: string | null } | null;
+    let deleted: { screenshotUrl?: string | null; comments?: ReadonlyArray<{ attachments?: unknown }> } | null;
     try {
       // Prisma returns the deleted row — the only chance to learn which
-      // screenshot object the feedback owned.
-      deleted = (await this.prisma.sitepingFeedback.delete({ where: { id: toStorableText(id) } })) as {
-        screenshotUrl?: string | null;
-      } | null;
+      // screenshot object the feedback owned, and the images of its thread.
+      const images = this.commentAttachments && Boolean(this.screenshotStorage?.delete);
+      deleted = (await this.prisma.sitepingFeedback.delete({
+        where: { id: toStorableText(id) },
+        ...(images && { include: { comments: { select: { attachments: true } } } }),
+      })) as typeof deleted;
     } catch (error) {
       throw toStoreError(error);
     }
-    await this.discardScreenshots([deleted?.screenshotUrl]);
+    await this.discardScreenshots([
+      deleted?.screenshotUrl,
+      ...(deleted?.comments ?? []).flatMap((comment) => attachmentUrls(comment.attachments)),
+    ]);
   }
 
   /**
    * Delete every feedback of exactly `projectName`, with its stored
-   * screenshots. A `projectName` filter compares with the column's
-   * collation, and the one Prisma gives MySQL tables (`utf8mb4_unicode_ci`)
-   * ignores case, accents and trailing spaces: `ACME ` and `Acmé` would go
-   * with `acme`. So the names the filter finds come first; Prisma applies
+   * screenshots and comment images. A `projectName` filter compares with the
+   * column's collation, and the one Prisma gives MySQL tables
+   * (`utf8mb4_unicode_ci`) ignores case, accents and trailing spaces: `ACME `
+   * and `Acmé` would go with `acme`. So the names the filter finds come first; Prisma applies
    * `distinct` in memory, comparing exactly. When the very name is the only
    * one, as always on PostgreSQL and SQLite, the project goes in one atomic
    * `deleteMany`, as it always did. Otherwise only the rows holding the very
@@ -751,9 +937,9 @@ export class PrismaStore implements SitepingStore {
     // objects (acceptable), the reverse would leave rows pointing at deleted
     // screenshots.
     if (names.every((row) => row.projectName === storableName)) {
-      const screenshotUrls = await this.storedScreenshotUrls(storableName);
+      const storedUrls = await this.storedProjectUrls(storableName);
       await this.prisma.sitepingFeedback.deleteMany({ where: { projectName: storableName } });
-      await this.discardScreenshots(screenshotUrls);
+      await this.discardScreenshots(storedUrls);
       return;
     }
     const screenshots = Boolean(this.screenshotStorage?.delete);
@@ -764,8 +950,10 @@ export class PrismaStore implements SitepingStore {
     const own = rows.filter((row) => row.projectName === storableName);
     for (let start = 0; start < own.length; start += PROJECT_DELETE_CHUNK_SIZE) {
       const chunk = own.slice(start, start + PROJECT_DELETE_CHUNK_SIZE);
-      await this.prisma.sitepingFeedback.deleteMany({ where: { id: { in: chunk.map((row) => row.id) } } });
-      await this.discardScreenshots(chunk.map((row) => row.screenshotUrl));
+      const ids = chunk.map((row) => row.id);
+      const images = await this.storedCommentImageUrls(ids);
+      await this.prisma.sitepingFeedback.deleteMany({ where: { id: { in: ids } } });
+      await this.discardScreenshots([...chunk.map((row) => row.screenshotUrl), ...images]);
     }
   }
 
@@ -909,11 +1097,16 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>({
   }
 
   // Safe: the throw above guarantees at least one is defined
+  const { commentAttachments } = serverOptions;
   const store: SitepingStore =
     providedStore ??
     new PrismaStore(prisma as NonNullable<typeof prisma>, {
       screenshotStorage,
       ...(typeof caseInsensitiveSearch === "boolean" ? { caseInsensitiveSearch } : {}),
+      // The server's switch for comment images is the built-in store's too:
+      // `false` turns them off in both, `true` vouches for the column
+      // when the client hides its data model.
+      ...(typeof commentAttachments === "boolean" ? { commentAttachments } : {}),
       // The handler's logger reports the store's warnings too, when it takes them (console, winston…).
       ...(takesWarnings(serverOptions.logger) ? { logger: serverOptions.logger } : {}),
     });

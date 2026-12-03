@@ -72,6 +72,8 @@ export const ru: Translations = {
   "comments.send": "Отправить",
   "comments.delete": "Удалить ответ",
   "comments.failed": "Что-то пошло не так. Попробуйте ещё раз.",
+  "comments.imageAlt": "Прикреплённое изображение {number} из {count}",
+  "comments.zoomImage": "Увеличить изображение",
 
   // Keyboard hints
   "hints.navigate": "навигация",

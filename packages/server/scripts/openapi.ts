@@ -85,6 +85,8 @@ const commentResponse = z.object({
   authorEmail: z.string(),
   authorRole: z.enum(COMMENT_AUTHOR_ROLES),
   createdAt: dateTime,
+  // Left out when the comment has none.
+  attachments: z.array(z.object({ url: z.string() })).optional(),
   permissions: commentPermissions,
 });
 
@@ -131,7 +133,7 @@ const feedbackResponse = z.object({
   permissions: feedbackPermissions,
 });
 
-const capabilities = z.object({ comments: z.boolean(), deleteComments: z.boolean() });
+const capabilities = z.object({ comments: z.boolean(), deleteComments: z.boolean(), commentAttachments: z.boolean() });
 
 const listPermissions = z.object({ canDeleteAll: z.boolean() });
 

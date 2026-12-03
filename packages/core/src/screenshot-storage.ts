@@ -39,8 +39,11 @@ export interface ScreenshotStorage {
    * `<img src>`. Implementations decide the underlying storage and any
    * post-processing (resize, virus scan, content-type sniff).
    *
-   * Adapters call this synchronously inside `createFeedback` — keep it
-   * fast or move to a queue if needed.
+   * Adapters call this synchronously inside `createFeedback`, and inside
+   * `addComment` once per image attached to a reply — keep it fast or move
+   * to a queue if needed. For a comment image, `ctx.feedbackId` is the
+   * feedback whose thread holds the comment: the URL is still owned by that
+   * one image (see URL ownership).
    *
    * `ctx.feedbackId` is the id the feedback is stored under. The record does
    * not exist yet, so the store draws it before the upload — fresh for each
@@ -63,8 +66,10 @@ export interface ScreenshotStorage {
    */
   upload(dataUrl: string, ctx: { feedbackId: string; mimeType: string }): Promise<{ url: string }>;
   /**
-   * Optional cleanup hook called when the feedback is deleted, and for an
-   * object uploaded by a create whose record was not stored: one rejected
+   * Optional cleanup hook called when the feedback is deleted — for its
+   * screenshot and the images of its thread —, when a comment is deleted for
+   * its images, and for an object uploaded by a create whose record was not
+   * stored: one rejected
    * because its `clientId` is already stored, or one whose insert failed. An
    * object a stored row still references (a storage that broke URL
    * ownership) is kept. Receives only URLs returned by {@link ScreenshotStorage.upload}.

@@ -61,7 +61,12 @@ export class MemoryStore implements SitepingStore {
     generateId: () => `mem-${this.idCounter++}-${Date.now().toString(36)}`,
     // Records live in memory: comment dates stay Dates.
     comments: true,
+    // Memory holds a reply's images inline.
+    commentAttachments: true,
   });
+
+  /** Replies keep their images, inline as data URLs. */
+  readonly commentAttachments = true;
 
   /** Throws `StoreDuplicateError` when a feedback with the same `clientId` exists. */
   createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord> {

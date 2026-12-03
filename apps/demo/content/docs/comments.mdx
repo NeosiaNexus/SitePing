@@ -35,6 +35,16 @@ The drawer shows the opened feedback's thread, and lets your team reply and dele
 - **Nothing is optimistic**: a reply shows once stored, and a failure keeps the draft — so does a reply the source leaves unanswered for 30 seconds, and a late answer still shows it. Escape in a draft leaves the field rather than closing the drawer. Deleting a reply asks first, and a reply someone else deleted already simply goes; like every `DELETE`, it needs the `apiKey` or your access policy's consent.
 - **Headless**: `useSitepingInbox` returns `canComment`, `canDeleteComment`, `addComment(id, body, clientId?)` and `deleteComment(id, commentId)` — see [the hook](/docs/dashboard/headless#discussion-threads). A [custom source](/docs/dashboard/sources#discussion-threads) opts in with `addComment` and `removeComment`.
 
+## Images in replies
+
+A reviewer can attach up to 4 images to a reply: a screenshot taken with their system tool, a photo of the bug on their phone. In the widget's composer they pick files with **Attach image**, paste a screenshot into the field, or drop files on the thread. Each image shows as a thumbnail with a button that takes it off the draft, and a reply still needs a few words of text. Both the widget and the dashboard show a reply's images as thumbnails, which enlarge in place on a click.
+
+- **What is sent is pixels only.** The widget decodes each JPEG, PNG or WebP file and draws it again on a canvas before sending it. That drops its metadata (EXIF, GPS position, PNG text) and downscales it to 1600 px on its longest side, and to about 450 KB of data URL. Another client that posts to the API sends whatever it chooses: the server checks the type and the size, never the metadata.
+- **Stored like the feedback's screenshot.** A store with a [`ScreenshotStorage`](/docs/adapters/screenshot-storage) uploads each image there and keeps the URL, while a store without one keeps the data URL itself, inline in the database. A reply is never stored without the images it was sent with: if an upload fails, the reply fails too (500), the images already uploaded are deleted, and the widget keeps the draft for another try. Images are deleted from the storage with their reply, their feedback or their project.
+- **Bounded.** A reply carries at most 4 images (`MAX_COMMENT_ATTACHMENTS`), each up to 1.5 MB of data URL and 2 MB together, so a reply fits the default 4 MB `maxBodyBytes`. A thread holds at most 10 `client` replies with images (`MAX_ATTACHED_COMMENTS_PER_FEEDBACK`). Past that, a reply with images answers `409`, a reply without images is still accepted, and the widget stops offering **Attach image**. `team` replies neither count nor meet the cap.
+- **Off switch.** `createSitepingHandler({ commentAttachments: false })` turns images off: the list stops advertising them, so the widget hides its button, and a reply carrying images answers `501`. Without a `ScreenshotStorage`, every image sits in your database and in every list response that embeds its thread. Plug a storage in, or switch images off, before production.
+- **Which stores keep them.** The [Prisma](/docs/adapters/prisma) store keeps them once `sync` has added the `attachments` column (it checks the generated client for the column), and so do the [Drizzle](/docs/adapters/drizzle) stores once their migration adds it. The [memory](/docs/adapters/memory) store keeps them too. The [localStorage](/docs/adapters/localstorage) store does not, because its browser quota is too small. A [custom store](/docs/adapters/writing-an-adapter) opts in with `commentAttachments: true`. Without it, the server answers a reply with images with `501` rather than storing it without them.
+
 ## What a comment holds
 
 | Field | Type | Notes |
@@ -46,6 +56,7 @@ The drawer shows the opened feedback's thread, and lets your team reply and dele
 | `authorEmail` | `string` | A valid address, or `""` when the author has none on file (a dashboard user). Redacted like the feedback's — see [emails](#reviewer-emails) |
 | `authorRole` | `"client" \| "team"` | `client` for the reviewer on the site, `team` for the project side — see [who speaks as the team](#who-speaks-as-the-team) |
 | `createdAt` | ISO string | When the store saved it |
+| `attachments` | `{ url }[]`, optional | The reply's [images](#images-in-replies), in order, as `<img src>` URLs: the storage's URL, or a `data:` URL without one. Left out when it has none |
 
 Every feedback in a response carries `comments`, oldest first: `[]` when the thread is empty, or when the store keeps no comments at all.
 
@@ -74,6 +85,8 @@ Content-Type: application/json
 }
 ```
 
+Add `"attachments": [{ "dataUrl": "data:image/png;base64,…" }]` to attach [images](#images-in-replies). Each one is a base64 JPEG, PNG or WebP data URL, at most 4 of them.
+
 It answers `201` with the comment. `authorRole` is optional and defaults to `client`. `clientId` is required — `[a-zA-Z0-9_-]`, up to 191 characters: generate one per comment (`crypto.randomUUID()`) and resend the same one on a retry of the same text. An edited reply is a new comment with a new `clientId`: the server matches on `clientId` alone, so a first attempt that did land would come back in its place. The widget and the dashboard do both.
 
 A stored reply fires the `onCommentCreated` [hook](/docs/server#extension-points) and the `comment.created` [webhook](/docs/server#events) for the webhooks that opt in — once: a retried post that returns the stored comment fires neither.
@@ -91,7 +104,7 @@ It answers `200 { "deleted": true }`. Like every `DELETE`, it needs the `apiKey`
 
 ### Read threads
 
-The `GET` list is unchanged, with three additions: each feedback's `comments`; a `capabilities` object that says whether the store can take comments (`comments`) and delete them (`deleteComments`) — so a client can hide its reply box, or its delete buttons, up front instead of meeting a `501`; and the [`permissions`](/docs/server#what-each-requester-may-do) of this requester, on each feedback, on each comment (`canDelete`) and, with `canDeleteAll`, on the list:
+The `GET` list is unchanged, with three additions: each feedback's `comments`; a `capabilities` object that says whether the store can take comments (`comments`), delete them (`deleteComments`) and keep their [images](#images-in-replies) (`commentAttachments`, from protocol 2) — so a client can hide its reply box, or its delete buttons, up front instead of meeting a `501`; and the [`permissions`](/docs/server#what-each-requester-may-do) of this requester, on each feedback, on each comment (`canDelete`) and, with `canDeleteAll`, on the list:
 
 ```json
 {
@@ -104,7 +117,7 @@ The `GET` list is unchanged, with three additions: each feedback's `comments`; a
     }
   ],
   "total": 1,
-  "capabilities": { "comments": true, "deleteComments": true },
+  "capabilities": { "comments": true, "deleteComments": true, "commentAttachments": true },
   "permissions": { "canDeleteAll": false }
 }
 ```
@@ -118,10 +131,11 @@ The `GET` list is unchanged, with three additions: each feedback's `comments`; a
 | `403` | Refused by `authorize` — or, under `access`, an `Origin` outside `allowedOrigins` (CSRF check) |
 | `404 { error: "Feedback not found" }` | Unknown feedback, or one of another project |
 | `404 { error: "Comment not found" }` | The comment is not on that feedback's thread |
-| `409 { error }` | A `client` comment on a thread that already holds 100 of them (a `team` reply is never refused for it), or the `clientId` is already used on another feedback |
+| `409 { error }` | A `client` comment on a thread that already holds 100 of them, or a `client` comment with images on a thread that already holds 10 of those (a `team` reply is never refused for either), or the `clientId` is already used on another feedback |
 | `415 { error }` | Under `access`, a body without `Content-Type: application/json` (CSRF check) |
 | `422 { error }` | A value longer than the store holds — a name over 191 characters in [Prisma's MySQL columns](/docs/adapters/prisma#database-schema) |
 | `501 { error: "Comments are not supported by this store" }` | The store keeps no comments — see [enabling threads](#enable-threads-on-your-store) |
+| `501 { error: "Comment attachments are not accepted by this server" }` | A reply with images, when the store keeps none or `commentAttachments: false` — see [images](#images-in-replies) |
 
 ## Who speaks as the team
 

@@ -56,14 +56,28 @@ export interface SitepingSqlGateway {
   /** The comment with this `clientId`, on any thread; `null` when there is none. */
   findCommentByClientId(clientId: string): Promise<CommentRow | null>;
   /**
-   * Insert a comment as the last of its thread, in one statement: nothing is
-   * written when its feedback does not exist, its thread already holds
-   * `maxComments`, or a comment with its `clientId` exists. Returns whether
-   * it was inserted.
+   * The `client` comments of one thread, and how many of them carry images —
+   * the caps a client reply is checked against before its images are uploaded.
    */
-  insertComment(comment: CommentRow, maxComments: number): Promise<boolean>;
-  /** Delete one comment of one thread; `false` when that thread has no such comment. */
-  deleteComment(feedbackId: string, commentId: string): Promise<boolean>;
+  countClientComments(feedbackId: string): Promise<ClientCommentCounts>;
+  /**
+   * Insert a comment as the last of its thread, in one statement: nothing is
+   * written when its feedback does not exist, a comment with its `clientId`
+   * exists, or — for a `client` comment — its thread already holds
+   * `caps.comments` of them, or `caps.attachedComments` with images when it
+   * carries some. Returns whether it was inserted.
+   */
+  insertComment(comment: CommentRow, caps: CommentCaps): Promise<boolean>;
+  /**
+   * Delete one comment of one thread; `null` when that thread has no such
+   * comment. With `collectScreenshotUrls`, reads back the uploaded URLs of
+   * its images (inline data URLs are never read back).
+   */
+  deleteComment(
+    feedbackId: string,
+    commentId: string,
+    options: DeleteFeedbacksOptions,
+  ): Promise<{ attachmentUrls: string[] } | null>;
   findByClientId(clientId: string): Promise<FeedbackRow | null>;
   /**
    * Project of one row, `null` when no row has that id. Reads only that
@@ -79,7 +93,11 @@ export interface SitepingSqlGateway {
     id: string,
     update: { status: FeedbackStatus; resolvedAt: Date | null; updatedAt: Date },
   ): Promise<FeedbackRow | null>;
-  /** Delete one row, its annotations and its comments; `null` when no row has that id. */
+  /**
+   * Delete one row, its annotations and its comments; `null` when no row has
+   * that id. With `collectScreenshotUrls`, reads back the uploaded screenshot
+   * and comment-image URLs.
+   */
   deleteById(id: string, options: DeleteFeedbacksOptions): Promise<DeletedFeedbacks | null>;
   /**
    * Delete every row of a project, their annotations and their comments atomically (one
@@ -89,28 +107,48 @@ export interface SitepingSqlGateway {
   deleteByProject(projectName: string): Promise<void>;
   /**
    * Delete at most `chunkSize` rows of a project, their annotations and their comments
-   * atomically (one statement or one batch), reading back their uploaded
-   * screenshot URLs — the response stays bounded however large the project.
+   * (one batch on libSQL; on PostgreSQL, a read of the chunk's ids and comment
+   * images followed by one delete of those ids), reading back their uploaded
+   * screenshot and comment-image URLs — the response stays bounded however
+   * large the project. A comment posted on PostgreSQL between the read and
+   * the delete leaves its images in the storage as orphans.
    * The chunk is picked in `id` order. `deletedCount` is `0` once the project
    * has no row left, but also when a concurrent delete removed every row the
    * chunk picked.
    */
   deleteProjectChunk(projectName: string, chunkSize: number): Promise<DeletedFeedbacks>;
   /**
-   * The given screenshot URLs that some stored feedback row still references —
-   * e.g. the row of an insert that committed although the driver reported a
-   * failure. Screenshot URLs are unique per feedback (`ScreenshotStorage`
-   * contract); this lookup also keeps objects a contract-breaking storage
-   * shares across rows. The caller bounds the list size.
+   * The given URLs that a stored feedback (its `screenshotUrl`) or a stored
+   * comment (one of its `attachments`) still references — e.g. the row of an
+   * insert that committed although the driver reported a failure. Uploaded
+   * URLs are unique per image (`ScreenshotStorage` contract); this lookup also
+   * keeps objects a contract-breaking storage shares across rows, feedbacks
+   * and comments alike. The caller bounds the list size.
    */
   findReferencedScreenshotUrls(screenshotUrls: readonly string[]): Promise<Set<string>>;
+}
+
+/** Thread counts a `client` reply is checked against. */
+export interface ClientCommentCounts {
+  /** `client` comments of the thread. */
+  comments: number;
+  /** `client` comments of the thread that carry images. */
+  attachedComments: number;
+}
+
+/** Caps of a `client` reply — `team` comments meet neither. */
+export interface CommentCaps {
+  /** Most `client` comments a thread holds. */
+  comments: number;
+  /** Most `client` comments with images a thread holds. */
+  attachedComments: number;
 }
 
 /** What a feedback delete reads back from the removed rows. */
 export interface DeleteFeedbacksOptions {
   /**
-   * Read back the removed rows' `screenshotUrl` — only worth it when a
-   * `ScreenshotStorage.delete` hook will clean them up.
+   * Read back the removed rows' `screenshotUrl` and comment-image URLs — only
+   * worth it when a `ScreenshotStorage.delete` hook will clean them up.
    */
   collectScreenshotUrls: boolean;
 }
@@ -124,4 +162,9 @@ export interface DeletedFeedbacks {
    * or with an inline data URL); empty unless `collectScreenshotUrls`.
    */
   screenshotUrls: Array<string | null>;
+  /**
+   * Uploaded image URLs of the removed rows' comments (inline data URLs
+   * excluded); empty unless `collectScreenshotUrls`.
+   */
+  attachmentUrls: string[];
 }

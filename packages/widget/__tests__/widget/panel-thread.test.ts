@@ -53,7 +53,7 @@ function mount(feedback: FeedbackResponse, options: Partial<ThreadOptions> = {})
     root,
     post,
     input: () => root?.querySelector("textarea") ?? null,
-    send: () => root?.querySelector<HTMLButtonElement>(".sp-thread-foot button") ?? null,
+    send: () => root?.querySelector<HTMLButtonElement>(".sp-thread-foot .sp-btn-primary") ?? null,
     error: () => root?.querySelector<HTMLElement>('[role="alert"]') ?? null,
     replies: () => [...(root?.querySelectorAll(".sp-comment") ?? [])],
   };
@@ -157,7 +157,7 @@ describe("buildThread", () => {
     send()!.click();
     await flush();
 
-    expect(post).toHaveBeenCalledWith("Done", expect.any(String));
+    expect(post).toHaveBeenCalledWith("Done", expect.any(String), []);
     expect(replies().map((r) => r.textContent)).toEqual([expect.stringContaining("Done")]);
     expect(input()!.value).toBe("");
     expect(error()!.textContent).toBe("");
@@ -232,7 +232,7 @@ describe("buildThread", () => {
 
     send()!.click();
     await flush();
-    const [[, first], [, resent]] = post.mock.calls as [[string, string], [string, string]];
+    const [[, first], [, resent]] = post.mock.calls as unknown as [[string, string], [string, string]];
     expect(resent).toBe(first);
     expect(error()!.textContent).toBe("");
     expect(replies()).toHaveLength(1);
@@ -259,7 +259,7 @@ describe("buildThread", () => {
     send()!.click();
     await flush();
 
-    const [[, first], [body, second]] = post.mock.calls as [[string, string], [string, string]];
+    const [[, first], [body, second]] = post.mock.calls as unknown as [[string, string], [string, string]];
     expect(body).toBe("24px");
     expect(second).not.toBe(first);
   });
@@ -273,7 +273,7 @@ describe("buildThread", () => {
     input()!.value = "Second";
     send()!.click();
     await flush();
-    const [[, first], [, second]] = post.mock.calls as [[string, string], [string, string]];
+    const [[, first], [, second]] = post.mock.calls as unknown as [[string, string], [string, string]];
     expect(second).not.toBe(first);
   });
 
@@ -288,5 +288,181 @@ describe("buildThread", () => {
     expect(input()!.value).toBe("Not yet");
     expect(replies()).toHaveLength(0);
     expect(send()!.disabled).toBe(false);
+  });
+});
+
+describe("buildThread — images", () => {
+  const PNG = "data:image/png;base64,AAAA";
+  /** A codec that turns every file into a tiny PNG data URL naming it. */
+  const codec = {
+    decode: async (blob: Blob) => ({ width: 10, height: 10, close: () => {}, name: (blob as File).name }),
+    encode: (image: { name?: string }, _w: number, _h: number, type: string) =>
+      `data:${type};base64,${image.name ?? "A"}`,
+  };
+
+  function image(name: string, type = "image/png"): File {
+    return new File(["x"], name, { type });
+  }
+
+  function attachMount(feedback = makeFeedback([]), options: Partial<ThreadOptions> = {}) {
+    const mounted = mount(feedback, { canAttach: true, codec: codec as never, ...options });
+    const picker = () => mounted.root?.querySelector<HTMLInputElement>('input[type="file"]') ?? null;
+    return {
+      ...mounted,
+      attach: () => mounted.root?.querySelector<HTMLButtonElement>(".sp-thread-attach") ?? null,
+      pending: () => [...(mounted.root?.querySelectorAll<HTMLImageElement>(".sp-thread-pending img") ?? [])],
+      status: () => mounted.root?.querySelector<HTMLElement>('[role="status"]') ?? null,
+      async pick(...files: File[]) {
+        Object.defineProperty(picker(), "files", { value: files, configurable: true });
+        picker()!.dispatchEvent(new Event("change"));
+        await flush();
+        await flush();
+      },
+    };
+  }
+
+  it("offers no attach button unless the backend takes images", () => {
+    const { root } = mount(makeFeedback([]));
+    expect(root?.querySelector(".sp-thread-attach")).toBeNull();
+    expect(root?.querySelector('input[type="file"]')).toBeNull();
+  });
+
+  it("attaches picked images to the draft, with a remove button each, and announces them", async () => {
+    const { attach, pick, pending, status, root } = attachMount();
+    expect(attach()?.textContent).toBe(t("comments.attach"));
+    expect(root?.querySelector<HTMLInputElement>('input[type="file"]')?.accept).toBe("image/jpeg,image/png,image/webp");
+
+    await pick(image("one"), image("two"));
+
+    expect(pending().map((img) => img.src)).toEqual(["data:image/png;base64,one", "data:image/png;base64,two"]);
+    const removes = root?.querySelectorAll(".sp-thread-pending-remove") ?? [];
+    expect([...removes].map((b) => b.getAttribute("aria-label"))).toEqual(["Remove image 1", "Remove image 2"]);
+    expect(status()?.textContent).toBe("Images attached: 2 of 4");
+  });
+
+  it("sends the images with the text, then clears both", async () => {
+    const { pick, input, send, post, pending, replies } = attachMount();
+    post.mockResolvedValue(makeComment({ id: "c-9", attachments: [{ url: PNG }] }));
+    await pick(image("one"));
+    input()!.value = "See the screenshot";
+    input()!.dispatchEvent(new Event("input"));
+
+    send()!.click();
+    await flush();
+
+    expect(post).toHaveBeenCalledWith("See the screenshot", expect.any(String), ["data:image/png;base64,one"]);
+    expect(pending()).toHaveLength(0);
+    expect(input()!.value).toBe("");
+    expect(replies()[0]?.querySelector<HTMLImageElement>(".sp-comment-image img")?.src).toBe(PNG);
+  });
+
+  it("takes an image off the draft", async () => {
+    const { pick, pending, root, status } = attachMount();
+    await pick(image("one"), image("two"));
+
+    root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+
+    expect(pending().map((img) => img.src)).toEqual(["data:image/png;base64,two"]);
+    expect(status()?.textContent).toBe(t("comments.imageRemoved"));
+  });
+
+  it("keeps at most four images and says so", async () => {
+    const { pick, pending, error, attach } = attachMount();
+
+    await pick(image("1"), image("2"), image("3"), image("4"), image("5"));
+
+    expect(pending()).toHaveLength(4);
+    expect(error()?.textContent).toBe("A reply holds at most 4 images.");
+    expect(attach()?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("says why a file was not attached", async () => {
+    const { pick, pending, error } = attachMount();
+
+    await pick(image("anim", "image/gif"));
+
+    expect(pending()).toHaveLength(0);
+    expect(error()?.textContent).toBe(t("comments.imageError.type"));
+  });
+
+  it("attaches a pasted screenshot, and leaves a text paste alone", async () => {
+    const { input, pending } = attachMount();
+    const pasted = new Event("paste", { cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasted, "clipboardData", { value: { files: [image("pasted")], items: [] } });
+    const text = new Event("paste", { cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(text, "clipboardData", { value: { files: [], items: [{ kind: "string" }] } });
+
+    input()!.dispatchEvent(pasted);
+    input()!.dispatchEvent(text);
+    await flush();
+    await flush();
+
+    expect(pasted.defaultPrevented).toBe(true);
+    expect(text.defaultPrevented).toBe(false);
+    expect(pending().map((img) => img.src)).toEqual(["data:image/png;base64,pasted"]);
+  });
+
+  it("asks for a few words rather than sending images alone", async () => {
+    const { pick, send, post, error } = attachMount();
+    await pick(image("one"));
+
+    send()!.click();
+    await flush();
+
+    expect(post).not.toHaveBeenCalled();
+    expect(error()?.textContent).toBe(t("comments.needsText"));
+  });
+
+  it("resends under the same clientId only while the text and the images are unchanged", async () => {
+    const { pick, input, send, post, root } = attachMount();
+    post.mockRejectedValue(new Error("offline"));
+    await pick(image("one"));
+    input()!.value = "Look";
+    input()!.dispatchEvent(new Event("input"));
+
+    send()!.click();
+    await flush();
+    send()!.click();
+    await flush();
+    root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    send()!.click();
+    await flush();
+
+    const ids = post.mock.calls.map(([, clientId]) => clientId);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("says a full thread refuses images, not the reply, when one with images meets the cap", async () => {
+    const { pick, input, send, post, error } = attachMount();
+    post.mockRejectedValue(new StoreLimitError());
+    await pick(image("one"));
+    input()!.value = "Look";
+    input()!.dispatchEvent(new Event("input"));
+
+    send()!.click();
+    await flush();
+
+    expect(error()?.textContent).toBe(t("comments.imagesFull"));
+  });
+
+  it("renders a reply's safe images as thumbnails that enlarge in place, without a referrer", () => {
+    const comment = makeComment({ attachments: [{ url: PNG }, { url: "javascript:alert(1)" }] });
+    const { replies } = mount(makeFeedback([comment]));
+
+    const buttons = replies()[0]?.querySelectorAll<HTMLButtonElement>(".sp-comment-image") ?? [];
+    expect(buttons).toHaveLength(1);
+    const img = buttons[0]!.querySelector("img")!;
+    expect(img.referrerPolicy).toBe("no-referrer");
+    expect(img.alt).toBe("Attached image 1 of 1");
+    buttons[0]!.click();
+    expect(buttons[0]!.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("hides the attach button once the thread holds its most replies with images", () => {
+    const full = Array.from({ length: 10 }, (_, i) => makeComment({ id: `c-${i}`, attachments: [{ url: PNG }] }));
+    const { attach } = attachMount(makeFeedback(full));
+
+    expect(attach()?.hidden).toBe(true);
   });
 });

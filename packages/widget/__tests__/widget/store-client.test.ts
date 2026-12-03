@@ -494,12 +494,39 @@ describe("StoreClient", () => {
       vi.useRealTimers();
     });
 
-    it("advertises comments exactly when the store implements addComment", async () => {
+    it("advertises comments exactly when the store implements addComment, images when it keeps them", async () => {
       vi.mocked(store.getFeedbacks).mockResolvedValue({ feedbacks: [], total: 0 });
-      expect((await client.getFeedbacks("p")).capabilities).toEqual({ comments: false });
+      expect((await client.getFeedbacks("p")).capabilities).toEqual({ comments: false, commentAttachments: false });
 
       const threaded = new StoreClient(new MemoryStore(), "p");
-      expect((await threaded.getFeedbacks("p")).capabilities).toEqual({ comments: true });
+      expect((await threaded.getFeedbacks("p")).capabilities).toEqual({ comments: true, commentAttachments: true });
+
+      const textOnly = new MemoryStore();
+      Object.defineProperty(textOnly, "commentAttachments", { value: false });
+      expect((await new StoreClient(textOnly, "p").getFeedbacks("p")).capabilities).toEqual({
+        comments: true,
+        commentAttachments: false,
+      });
+    });
+
+    it("serializes a reply's images like the HTTP handler: each url alone, none left out", async () => {
+      const image = {
+        id: "c-2",
+        feedbackId: "fb-1",
+        ...reply,
+        createdAt: now,
+        attachments: [{ url: "data:image/png;base64,AA==" }],
+      };
+      const plain = { id: "c-3", feedbackId: "fb-1", ...reply, createdAt: now, attachments: null };
+      vi.mocked(store.getFeedbacks).mockResolvedValue({
+        feedbacks: [makeFeedbackRecord({ comments: [image, plain] })],
+        total: 1,
+      });
+
+      const [served] = (await client.getFeedbacks("p")).feedbacks;
+
+      expect(served?.comments?.[0]?.attachments).toEqual([{ url: "data:image/png;base64,AA==" }]);
+      expect(served?.comments?.[1]).not.toHaveProperty("attachments");
     });
 
     it("serializes a thread like the HTTP handler: ISO dates, no clientId", async () => {

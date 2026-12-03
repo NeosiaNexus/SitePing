@@ -62,7 +62,8 @@
       "authorEmail": {"type":"String","maxLength":200},
       "authorRole": {"type":"String","default":"\"client\""},
       "clientId": {"type":"String","isUnique":true,"maxLength":191},
-      "createdAt": {"type":"DateTime","default":"now()"}
+      "createdAt": {"type":"DateTime","default":"now()"},
+      "attachments": {"type":"Json","optional":true}
     },
     "indexes": [["feedbackId","createdAt"]]
   }

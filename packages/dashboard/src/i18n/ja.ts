@@ -76,6 +76,8 @@ export const ja: Translations = {
   "comments.send": "送信",
   "comments.delete": "返信を削除",
   "comments.failed": "問題が発生しました。もう一度お試しください。",
+  "comments.imageAlt": "添付画像 {number}/{count}",
+  "comments.zoomImage": "画像を拡大",
 
   // Footer hint bar
   "hints.navigate": "移動",

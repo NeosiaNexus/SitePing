@@ -5,12 +5,15 @@ import {
   type CommentCreateInput,
   type FeedbackCreateInput,
   isStoreDuplicate,
+  isStoreLimit,
   isStoreNotFound,
   isStorePersistence,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENTS_PER_FEEDBACK,
   SCREENSHOT_DELETE_CONCURRENCY,
   type ScreenshotStorage,
 } from "@siteping/core";
-import { getTableName, sql } from "drizzle-orm";
+import { count, getTableName, isNull, sql } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { withReplicas as withPgReplicas } from "drizzle-orm/pg-core";
 import { withReplicas as withSQLiteReplicas } from "drizzle-orm/sqlite-core";
@@ -23,6 +26,8 @@ import type { DrizzleStore, DrizzleStoreOptions } from "../src/shared/store.js";
 import { createLibSQLTestDatabase, createPgTestDatabase, type DriverCallInterceptor } from "./databases.js";
 
 const SCREENSHOT_DATA_URL = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+/** An image attached to a comment — PNG, unlike the screenshots, to check the MIME type each upload gets. */
+const COMMENT_IMAGE_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
 /** Response cap of the size-limited driver — smaller than one inline screenshot in the tests using it. */
 const RESPONSE_SIZE_LIMIT_BYTES = 16 * 1024;
 /** Timeout of a test that opens its own databases — starting PGlite takes seconds on a loaded machine. */
@@ -191,6 +196,8 @@ interface DialectUnderTest {
     createStoreWithDriverInterceptor(intercept: DriverCallInterceptor, options?: DrizzleStoreOptions): DrizzleStore;
     countAnnotations(): Promise<number>;
     countComments(): Promise<number>;
+    /** Comment rows whose `attachments` is SQL NULL — not JSON `null`, not `[]`. */
+    countCommentsWithSqlNullAttachments(): Promise<number>;
     /** Write through the same `db` as the host application would — an insert and a bulk update, outside the store. */
     writeAsApplication(): Promise<void>;
     /** Insert one feedback row through the exported table, as the host application would — no internal column set. */
@@ -238,6 +245,13 @@ const dialects: DialectUnderTest[] = [
           createPgSitepingStore(database.withDriverCallInterceptor(intercept), { ...options, tables }),
         countAnnotations: async () => (await database.db.select().from(tables.sitepingAnnotations)).length,
         countComments: async () => (await database.db.select().from(tables.sitepingComments)).length,
+        async countCommentsWithSqlNullAttachments() {
+          const [row] = await database.db
+            .select({ total: count() })
+            .from(tables.sitepingComments)
+            .where(isNull(tables.sitepingComments.attachments));
+          return row?.total ?? 0;
+        },
         async writeAsApplication() {
           await database.db.insert(tables.sitepingFeedbacks).values(applicationFeedbackRow());
           await database.db.update(tables.sitepingFeedbacks).set({ authorName: "Edited by the application" });
@@ -312,6 +326,13 @@ const dialects: DialectUnderTest[] = [
           createLibSQLSitepingStore(database.withDriverCallInterceptor(intercept), { ...options, tables }),
         countAnnotations: async () => (await database.db.select().from(tables.sitepingAnnotations)).length,
         countComments: async () => (await database.db.select().from(tables.sitepingComments)).length,
+        async countCommentsWithSqlNullAttachments() {
+          const [row] = await database.db
+            .select({ total: count() })
+            .from(tables.sitepingComments)
+            .where(isNull(tables.sitepingComments.attachments));
+          return row?.total ?? 0;
+        },
         async writeAsApplication() {
           await database.db.insert(tables.sitepingFeedbacks).values(applicationFeedbackRow());
           await database.db.update(tables.sitepingFeedbacks).set({ authorName: "Edited by the application" });
@@ -375,6 +396,11 @@ const dialects: DialectUnderTest[] = [
   },
 ];
 
+/** A sorted copy — deletions run concurrently, in no set order. */
+function sorted<Item>(items: readonly Item[] | undefined): Item[] {
+  return [...(items ?? [])].sort();
+}
+
 /** URL a contract-breaking storage returns for every upload, whatever the feedback id. */
 const SHARED_SCREENSHOT_URL = "https://cdn.example.com/content-addressed.jpg";
 
@@ -397,7 +423,9 @@ function recordingStorage(overrides: Partial<ScreenshotStorage> = {}) {
   const storage: ScreenshotStorage = {
     async upload(_dataUrl, context) {
       uploads.push(context);
-      return { url: `https://cdn.example.com/${context.feedbackId}.jpg` };
+      // One URL per upload, as the contract requires: several images go under one thread.
+      const suffix = uploads.length === 1 ? "" : `-${uploads.length}`;
+      return { url: `https://cdn.example.com/${context.feedbackId}${suffix}.jpg` };
     },
     async delete(url) {
       deletions.push(url);
@@ -1727,6 +1755,262 @@ for (const dialect of dialects) {
         expect(isStorePersistence(failure)).toBe(true);
         expect(stored.screenshotUrl).toBe(SHARED_SCREENSHOT_URL);
         expect(deletions).toEqual([]);
+      });
+    });
+    describe("comment images", () => {
+      /** A reply carrying `count` images. */
+      const pictured = (count = 1, overrides: Partial<CommentCreateInput> = {}) =>
+        commentInput({
+          authorRole: "client",
+          attachments: Array.from({ length: count }, () => ({ dataUrl: COMMENT_IMAGE_DATA_URL })),
+          ...overrides,
+        });
+
+      it("declares commentAttachments", () => {
+        expect(database.createStore({ logger }).commentAttachments).toBe(true);
+      });
+
+      it("uploads each image under the thread's feedback with its MIME type and returns the URLs on every read", async () => {
+        const { storage, uploads } = recordingStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const feedback = await store.createFeedback(feedbackInput());
+
+        const comment = await store.addComment(feedback.id, pictured(3));
+
+        expect(uploads).toEqual(Array.from({ length: 3 }, () => ({ feedbackId: feedback.id, mimeType: "image/png" })));
+        expect(comment.attachments).toEqual([
+          { url: `https://cdn.example.com/${feedback.id}.jpg` },
+          { url: `https://cdn.example.com/${feedback.id}-2.jpg` },
+          { url: `https://cdn.example.com/${feedback.id}-3.jpg` },
+        ]);
+        expect((await store.findByClientId(feedback.clientId))?.comments).toEqual([comment]);
+        expect((await store.getFeedbacks({ projectName: "site" })).feedbacks[0]?.comments).toEqual([comment]);
+      });
+
+      it("keeps the images inline without storage, warning once with the screenshots", async () => {
+        const store = database.createStore({ logger });
+        const feedback = await store.createFeedback(feedbackInput({ screenshotDataUrl: SCREENSHOT_DATA_URL }));
+
+        const comment = await store.addComment(feedback.id, pictured(2));
+
+        expect(comment.attachments).toEqual([{ url: COMMENT_IMAGE_DATA_URL }, { url: COMMENT_IMAGE_DATA_URL }]);
+        expect((await store.findByClientId(feedback.clientId))?.comments).toEqual([comment]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+      });
+
+      it("stores SQL NULL, and no attachments key, for a reply without images", async () => {
+        const store = database.createStore({ screenshotStorage: recordingStorage().storage, logger });
+        const feedback = await store.createFeedback(feedbackInput());
+
+        const plain = await store.addComment(feedback.id, commentInput());
+        const empty = await store.addComment(feedback.id, commentInput({ attachments: [] }));
+        await store.addComment(feedback.id, pictured());
+
+        expect(plain).not.toHaveProperty("attachments");
+        expect(empty).not.toHaveProperty("attachments");
+        expect(await database.countCommentsWithSqlNullAttachments()).toBe(2);
+        expect((await store.findByClientId(feedback.clientId))?.comments?.slice(0, 2)).toEqual([plain, empty]);
+      });
+
+      it("stores nothing and discards the uploads that succeeded when one upload fails", async () => {
+        const uploadFailure = new Error("storage unavailable");
+        const { storage, uploads, deletions } = recordingStorage();
+        const upload = storage.upload.bind(storage);
+        let calls = 0;
+        const failing = database.createStore({
+          screenshotStorage: {
+            ...storage,
+            upload: async (dataUrl, context) => {
+              calls += 1;
+              if (calls === 2) throw uploadFailure;
+              return upload(dataUrl, context);
+            },
+          },
+          logger,
+        });
+        const feedback = await failing.createFeedback(feedbackInput());
+        const input = pictured(3);
+
+        const failure = await failing.addComment(feedback.id, input).then(
+          () => null,
+          (error: unknown) => error,
+        );
+
+        expect(isStorePersistence(failure)).toBe(true);
+        expect(causeChain(failure)).toContainEqual(uploadFailure);
+        // The first and third uploads succeeded, the second threw.
+        expect(uploads).toHaveLength(2);
+        expect(sorted(deletions)).toEqual([
+          `https://cdn.example.com/${feedback.id}-2.jpg`,
+          `https://cdn.example.com/${feedback.id}.jpg`,
+        ]);
+        expect(await database.countComments()).toBe(0);
+        // The clientId is still free: a retry stores the reply with its images.
+        const retried = await database
+          .createStore({ screenshotStorage: recordingStorage().storage, logger })
+          .addComment(feedback.id, input);
+        expect(retried.attachments).toHaveLength(3);
+      });
+
+      it("returns the stored reply for a replayed clientId without uploading again", async () => {
+        const { storage, uploads } = recordingStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const feedback = await store.createFeedback(feedbackInput());
+        const input = pictured(2);
+        const first = await store.addCommentIfAbsent(feedback.id, input);
+
+        const replayed = await store.addCommentIfAbsent(feedback.id, input);
+
+        expect(replayed).toEqual({ comment: first.comment, created: false });
+        expect(uploads).toHaveLength(2);
+      });
+
+      it("refuses a missing feedback or a full thread before uploading anything", async () => {
+        const { storage, uploads } = recordingStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const attachedFull = await store.createFeedback(feedbackInput());
+        const commentsFull = await store.createFeedback(feedbackInput());
+        for (let index = 0; index < MAX_ATTACHED_COMMENTS_PER_FEEDBACK; index += 1) {
+          await store.addComment(attachedFull.id, pictured());
+        }
+        for (let index = 0; index < MAX_COMMENTS_PER_FEEDBACK; index += 1) {
+          await store.addComment(commentsFull.id, commentInput({ authorRole: "client" }));
+        }
+        const uploadsBefore = uploads.length;
+
+        await expect(store.addComment("missing", pictured())).rejects.toSatisfy(isStoreNotFound);
+        await expect(store.addComment(attachedFull.id, pictured())).rejects.toSatisfy(isStoreLimit);
+        await expect(store.addComment(commentsFull.id, pictured())).rejects.toSatisfy(isStoreLimit);
+
+        expect(uploads).toHaveLength(uploadsBefore);
+        // The team is exempt from both caps.
+        await expect(store.addComment(attachedFull.id, pictured(1, { authorRole: "team" }))).resolves.toMatchObject({
+          authorRole: "team",
+        });
+      });
+
+      it("discards the uploads of a reply whose insert the thread's cap refused after the check", async () => {
+        const { storage, uploads, deletions } = recordingStorage();
+        const writer = database.createStore({ logger });
+        const feedback = await writer.createFeedback(feedbackInput());
+        for (let index = 0; index < MAX_ATTACHED_COMMENTS_PER_FEEDBACK - 1; index += 1) {
+          await writer.addComment(feedback.id, pictured());
+        }
+        // Another reply with images takes the last slot between the check and the insert.
+        let raced = false;
+        const store = database.createStoreWithDriverInterceptor(
+          async (statementSql, run) => {
+            if (!raced && isCommentWrite(statementSql)) {
+              raced = true;
+              await writer.addComment(feedback.id, pictured());
+            }
+            return run();
+          },
+          { screenshotStorage: storage, logger },
+        );
+
+        await expect(store.addComment(feedback.id, pictured(2))).rejects.toSatisfy(isStoreLimit);
+
+        expect(uploads).toHaveLength(2);
+        expect(sorted(deletions)).toEqual(
+          sorted([`https://cdn.example.com/${feedback.id}.jpg`, `https://cdn.example.com/${feedback.id}-2.jpg`]),
+        );
+      });
+
+      it("discards the uploads of a failed insert, keeping those a committed row references", async () => {
+        const { storage, deletions } = recordingStorage();
+        const feedback = await database.createStore({ logger }).createFeedback(feedbackInput());
+        const lostAfterCommit = new Error("connection lost after the commit");
+        const lostBefore = new Error("connection lost before the write");
+        let commits = true;
+        const store = database.createStoreWithDriverInterceptor(
+          async (statementSql, run) => {
+            if (!isCommentWrite(statementSql)) return run();
+            if (!commits) throw lostBefore;
+            await run();
+            throw lostAfterCommit;
+          },
+          { screenshotStorage: storage, logger },
+        );
+
+        await expect(store.addComment(feedback.id, pictured())).rejects.toSatisfy(isStorePersistence);
+        expect(deletions).toEqual([]);
+        commits = false;
+        await expect(store.addComment(feedback.id, pictured())).rejects.toSatisfy(isStorePersistence);
+        expect(deletions).toEqual([`https://cdn.example.com/${feedback.id}-2.jpg`]);
+      });
+
+      it("discards the losers' uploads when separate store instances race on one reply", async () => {
+        const { storage, uploads, deletions } = recordingStorage();
+        const feedback = await database.createStore({ logger }).createFeedback(feedbackInput());
+        const input = pictured(2);
+
+        const results = await Promise.all(
+          [1, 2, 3].map(() =>
+            database.createStore({ screenshotStorage: storage, logger }).addComment(feedback.id, input),
+          ),
+        );
+
+        const kept = results[0]?.attachments?.map((attachment) => attachment.url) ?? [];
+        for (const result of results) expect(result).toEqual(results[0]);
+        expect(kept).toHaveLength(2);
+        expect(deletions.filter((url) => kept.includes(url))).toEqual([]);
+        expect(deletions).toHaveLength(uploads.length - kept.length);
+        expect(await database.countComments()).toBe(1);
+      });
+
+      it("discards the uploaded images of a deleted reply, never inline ones", async () => {
+        const { storage, deletions } = recordingStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const feedback = await store.createFeedback(feedbackInput());
+        const uploaded = await store.addComment(feedback.id, pictured(2));
+        const inline = await database.createStore({ logger }).addComment(feedback.id, pictured());
+
+        await store.deleteComment(feedback.id, inline.id);
+        expect(deletions).toEqual([]);
+        await store.deleteComment(feedback.id, uploaded.id);
+
+        expect(sorted(deletions)).toEqual(sorted(uploaded.attachments?.map((attachment) => attachment.url)));
+      });
+
+      it("discards the uploaded images of a thread with its feedback, and of a project's threads", async () => {
+        const { storage, deletions } = recordingStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const inlineStore = database.createStore({ logger });
+        const urlsOf = (comment: { attachments?: Array<{ url: string }> | null | undefined }) =>
+          comment.attachments?.map((attachment) => attachment.url) ?? [];
+
+        const single = await store.createFeedback(feedbackInput({ screenshotDataUrl: SCREENSHOT_DATA_URL }));
+        const singleReply = await store.addComment(single.id, pictured(2));
+        await inlineStore.addComment(single.id, pictured());
+        await store.deleteFeedback(single.id);
+        expect(sorted(deletions)).toEqual(sorted([single.screenshotUrl, ...urlsOf(singleReply)]));
+
+        deletions.length = 0;
+        const projectReplies = [];
+        for (let index = 0; index < 3; index += 1) {
+          const feedback = await store.createFeedback(feedbackInput({ projectName: "wiped" }));
+          projectReplies.push(await store.addComment(feedback.id, pictured()));
+          await inlineStore.addComment(feedback.id, pictured());
+          await store.addComment(feedback.id, commentInput());
+        }
+        await store.deleteAllFeedbacks("wiped");
+        expect(sorted(deletions)).toEqual(sorted(projectReplies.flatMap(urlsOf)));
+        expect(await database.countComments()).toBe(0);
+      });
+
+      it("keeps an image a contract-breaking storage shares with a feedback or a reply until nothing references it", async () => {
+        const { storage, deletions } = sharedUrlStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const pictured1 = await store.createFeedback(feedbackInput({ screenshotDataUrl: SCREENSHOT_DATA_URL }));
+        const other = await store.createFeedback(feedbackInput());
+        const reply = await store.addComment(other.id, pictured());
+        expect(reply.attachments).toEqual([{ url: SHARED_SCREENSHOT_URL }]);
+
+        await store.deleteFeedback(pictured1.id);
+        expect(deletions).toEqual([]);
+        await store.deleteComment(other.id, reply.id);
+        expect(deletions).toEqual([SHARED_SCREENSHOT_URL]);
       });
     });
   });

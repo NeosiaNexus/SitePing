@@ -144,6 +144,70 @@ describe(`PrismaStore on ${provider}, Prisma ${prismaMajor}`, () => {
     { caseInsensitiveSearch: searchIgnoresCase },
   );
 
+  // `sync` gives the schema `SitepingComment.attachments`: the generated
+  // client must say so, and the store discard the thread's uploaded images
+  // with their comment, feedback and project — reading them from a real JSON
+  // column, through a `delete` that includes the thread.
+  it("detects comment attachments and discards their uploads with the comment, the feedback and the project", async () => {
+    await prisma.sitepingComment.deleteMany({ where: {} });
+    await prisma.sitepingFeedback.deleteMany({ where: {} });
+    const discarded: string[] = [];
+    let uploads = 0;
+    const store = new PrismaStore(prisma, {
+      caseInsensitiveSearch,
+      screenshotStorage: {
+        upload: async () => ({ url: `https://cdn.example.com/${++uploads}` }),
+        delete: async (url) => {
+          discarded.push(url);
+        },
+      },
+    });
+    const image = { dataUrl: "data:image/png;base64,iVBORw0KGgo=" };
+    const feedback = (clientId: string) =>
+      store.createFeedback({
+        projectName: "pictures",
+        type: "bug",
+        message: "m",
+        status: "open",
+        url: "https://example.com/",
+        viewport: "1x1",
+        userAgent: "ua",
+        authorName: "a",
+        authorEmail: "a@example.com",
+        clientId,
+        annotations: [],
+      });
+    const comment = (feedbackId: string, clientId: string, attachments: { dataUrl: string }[]) =>
+      store.addComment?.(feedbackId, {
+        body: "b",
+        authorName: "a",
+        authorEmail: "a@example.com",
+        authorRole: "client",
+        clientId,
+        attachments,
+      });
+
+    expect(store.commentAttachments).toBe(true);
+    const first = await feedback("pictures-1");
+    const second = await feedback("pictures-2");
+    const doomed = await comment(first.id, "pictured-1", [image, image]);
+    await comment(first.id, "pictured-2", [image]);
+    await comment(first.id, "plain", []);
+    await comment(second.id, "pictured-3", [image]);
+    expect((await store.findByClientId("pictures-1"))?.comments?.map((c) => c.attachments)).toEqual([
+      [{ url: "https://cdn.example.com/1" }, { url: "https://cdn.example.com/2" }],
+      [{ url: "https://cdn.example.com/3" }],
+      null,
+    ]);
+
+    await store.deleteComment?.(first.id, doomed?.id ?? "");
+    expect(discarded).toEqual(["https://cdn.example.com/1", "https://cdn.example.com/2"]);
+    await store.deleteFeedback(first.id);
+    expect(discarded.slice(2)).toEqual(["https://cdn.example.com/3"]);
+    await store.deleteAllFeedbacks("pictures");
+    expect(discarded.slice(3)).toEqual(["https://cdn.example.com/4"]);
+  });
+
   it("reads annotations in submission order, even once a row has moved on disk", async () => {
     await prisma.sitepingAnnotation.deleteMany({ where: {} });
     await prisma.sitepingFeedback.deleteMany({ where: {} });

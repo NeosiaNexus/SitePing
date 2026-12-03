@@ -23,6 +23,7 @@ Types:
 export type BuiltinLocale = (typeof BUILTIN_LOCALES)[number];
 
 export interface CommentCreateInput {
+    attachments?: CommentAttachmentInput[] | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -35,6 +36,7 @@ export interface CommentPermissions {
 }
 
 export interface CommentRecord {
+    attachments?: CommentAttachment[] | null | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -242,6 +244,7 @@ export interface ScreenshotRegion {
 }
 
 export interface SitepingCapabilities {
+    commentAttachments?: boolean | undefined;
     comments: boolean;
     deleteComments?: boolean | undefined;
 }
@@ -271,6 +274,7 @@ export type SitepingLocale = (string & {}) | BuiltinLocale;
 export interface SitepingStore {
     addComment?(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent?(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
+    readonly commentAttachments?: boolean | undefined;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent?(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -364,6 +368,8 @@ export interface Translations {
     "type.change": string;
     "type.other": string;
     "type.question": string;
+    "comments.zoomImage": string;
+    "comments.imageAlt": string;
     "comments.team": string;
     "inbox.resultsCount": string;
 }
@@ -465,6 +471,14 @@ const CONSOLE_DIAGNOSTIC_LEVELS: readonly [
 ];
 
 type ClosedFeedbackStatus = (typeof CLOSED_FEEDBACK_STATUSES)[number];
+
+interface CommentAttachment {
+    url: string;
+}
+
+interface CommentAttachmentInput {
+    dataUrl: string;
+}
 
 type CommentAuthorRole = (typeof COMMENT_AUTHOR_ROLES)[number];
 

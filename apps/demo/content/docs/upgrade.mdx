@@ -219,7 +219,7 @@ class KvStore implements SitepingStore {
 
 ### New conformance cases
 
-`testSitepingStore` now checks text holding NUL or an unpaired surrogate (stored as sent, or with U+FFFD — `toStorableText` from `@siteping/adapter-kit` does it), a replayed reply through the optional `addCommentIfAbsent`, and, when you pass `failWrites`, that failed writes reject with `StorePersistenceError`. A suite that passed on 0.x may need the first fix; see [the conformance suite](/docs/adapters/writing-an-adapter#prove-it-the-conformance-suite).
+`testSitepingStore` now checks text holding NUL or an unpaired surrogate (stored as sent, or with U+FFFD — `toStorableText` from `@siteping/adapter-kit` does it), a replayed reply through the optional `addCommentIfAbsent`, and, when you pass `failWrites`, that failed writes reject with `StorePersistenceError`. A suite that passed on 0.x may need the first fix; see [the conformance suite](/docs/adapters/writing-an-adapter#prove-it-the-conformance-suite). Its [images in replies](/docs/comments#images-in-replies) cases run only for a store that declares `commentAttachments: true`, and a store that does not declare it keeps passing.
 
 ## Coming from an older 0.x
 

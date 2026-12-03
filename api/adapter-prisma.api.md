@@ -28,6 +28,7 @@ Types:
 
 ```ts
 export interface CommentCreateInput {
+    attachments?: CommentAttachmentInput[] | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -153,7 +154,9 @@ export class PrismaStore implements SitepingStore {
     constructor(prisma: SitepingPrismaClient, options?: PrismaStoreOptions);
     readonly addComment?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentRecord>;
     readonly addCommentIfAbsent?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentCreateOutcome>;
+    private admitImages;
     private caseInsensitiveSearch;
+    readonly commentAttachments: boolean;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
     readonly deleteComment?: (feedbackId: string, commentId: string) => Promise<void>;
@@ -171,7 +174,9 @@ export class PrismaStore implements SitepingStore {
     private prisma;
     private removeComment;
     private readonly screenshotStorage;
-    private storedScreenshotUrls;
+    private storeImages;
+    private storedCommentImageUrls;
+    private storedProjectUrls;
     updateFeedback(id: string, data: FeedbackUpdateInput): Promise<FeedbackRecord>;
     private uploadScreenshot;
     verifyProjectOwnership(id: string, projectName: string): Promise<boolean>;
@@ -179,6 +184,7 @@ export class PrismaStore implements SitepingStore {
 
 export interface PrismaStoreOptions {
     caseInsensitiveSearch?: boolean;
+    commentAttachments?: boolean | undefined;
     logger?: SitepingWarnLogger | undefined;
     screenshotStorage?: ScreenshotStorage | undefined;
 }
@@ -229,6 +235,7 @@ export { SitepingRequestContext } from "@siteping/server";
 export interface SitepingStore {
     addComment?(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent?(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
+    readonly commentAttachments?: boolean | undefined;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent?(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -402,9 +409,18 @@ type CodedError<C extends string = string> = {
     code: C;
 };
 
+interface CommentAttachment {
+    url: string;
+}
+
+interface CommentAttachmentInput {
+    dataUrl: string;
+}
+
 type CommentAuthorRole = (typeof COMMENT_AUTHOR_ROLES)[number];
 
 interface CommentRecord {
+    attachments?: CommentAttachment[] | null | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;

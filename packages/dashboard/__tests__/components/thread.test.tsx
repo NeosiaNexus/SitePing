@@ -367,3 +367,40 @@ describe("Thread", () => {
     expect(replies()[0]?.textContent).toContain("<img src=x onerror=alert(1)>");
   });
 });
+
+describe("Thread — images", () => {
+  const PNG = "data:image/png;base64,AAAA";
+
+  it("shows a reply's images as thumbnails, without a referrer, skipping unsafe URLs", () => {
+    const comment = makeComment({
+      attachments: [{ url: PNG }, { url: "https://cdn.example.com/a.jpg" }, { url: "javascript:alert(1)" }],
+    });
+    const { replies } = renderThread({ comments: [comment] });
+
+    const images = [...(replies()[0]?.querySelectorAll<HTMLImageElement>(".spd-comment-image img") ?? [])];
+    expect(images.map((img) => img.getAttribute("src"))).toEqual([PNG, "https://cdn.example.com/a.jpg"]);
+    expect(images.map((img) => img.alt)).toEqual(["Attached image 1 of 2", "Attached image 2 of 2"]);
+    for (const img of images) expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+  });
+
+  it("shows nothing for a reply without images, whether absent or null", () => {
+    const { replies } = renderThread({ comments: [makeComment(), makeComment({ id: "c-2", attachments: null })] });
+    for (const reply of replies()) expect(reply.querySelector(".spd-comment-images")).toBeNull();
+  });
+
+  it("zooms an image in place, and Esc zooms out without reaching the drawer", () => {
+    const { replies } = renderThread({ comments: [makeComment({ attachments: [{ url: PNG }] })] });
+    const button = replies()[0]!.querySelector<HTMLButtonElement>(".spd-comment-image")!;
+    const outside = vi.fn();
+    document.addEventListener("keydown", outside);
+
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(button.closest("li")?.className).toBe("spd-comment-image-zoomed");
+    fireEvent.keyDown(button, { key: "Escape" });
+
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(outside).not.toHaveBeenCalled();
+    document.removeEventListener("keydown", outside);
+  });
+});

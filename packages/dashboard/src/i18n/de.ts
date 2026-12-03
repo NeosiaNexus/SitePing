@@ -72,6 +72,8 @@ export const de: Translations = {
   "comments.send": "Senden",
   "comments.delete": "Antwort löschen",
   "comments.failed": "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
+  "comments.imageAlt": "Angehängtes Bild {number} von {count}",
+  "comments.zoomImage": "Bild vergrößern",
 
   // Keyboard hints
   "hints.navigate": "navigieren",

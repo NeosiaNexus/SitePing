@@ -24,3 +24,6 @@ export const VALUES_LIST_ALIAS = "siteping_values";
  * silently truncates longer table, index and constraint names.
  */
 export const POSTGRES_IDENTIFIER_MAX_BYTES = 63;
+
+/** Alias of the set of one comment's attachments a reference lookup expands (`jsonb_array_elements` / `json_each`). */
+export const COMMENT_ATTACHMENT_ALIAS = "siteping_attachment";

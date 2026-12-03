@@ -1,5 +1,5 @@
 import { type Column, type SQL, sql } from "drizzle-orm";
-import { INLINE_SCREENSHOT_URL_LIKE_PATTERN } from "../constants/screenshots.js";
+import { INLINE_SCREENSHOT_URL_LIKE_PATTERN, INLINE_SCREENSHOT_URL_PREFIX } from "../constants/screenshots.js";
 import type { DeletedFeedbacks, DeleteFeedbacksOptions } from "./gateway.js";
 
 /**
@@ -35,15 +35,65 @@ export function deletedFeedbackColumns<IdColumn extends Column>(
 }
 
 /**
+ * The uploaded image URLs among comments' `attachments`, read back as JSON
+ * text — never parsed by the driver, which some PostgreSQL drivers do for
+ * `jsonb` and others not — by a dialect expression that yields NULL for
+ * inline images (one comment's images are all uploaded or all inline: the
+ * store either has a `ScreenshotStorage` or not when it writes them). A value
+ * that is not a JSON array of `{ url }` (a row the host application wrote)
+ * yields nothing.
+ *
+ * @param attachmentsTexts - One JSON text (or NULL) per comment.
+ */
+export function uploadedAttachmentUrls(attachmentsTexts: ReadonlyArray<unknown>): string[] {
+  return attachmentsTexts.flatMap((text) => {
+    if (typeof text !== "string") return [];
+    let attachments: unknown;
+    try {
+      attachments = JSON.parse(text);
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(attachments)) return [];
+    return attachments.flatMap((attachment: unknown) => {
+      const url: unknown = (attachment as { url?: unknown } | null)?.url;
+      return typeof url === "string" && url.length > 0 && !url.startsWith(INLINE_SCREENSHOT_URL_PREFIX) ? [url] : [];
+    });
+  });
+}
+
+/**
  * What a delete built with {@link deletedFeedbackColumns} removed.
  *
  * @param rows - Rows returned by that delete.
+ * @param attachmentUrls - Uploaded image URLs of the removed rows' comments.
  */
-export function toDeletedFeedbacks(rows: ReadonlyArray<Record<string, unknown>>): DeletedFeedbacks {
+export function toDeletedFeedbacks(
+  rows: ReadonlyArray<Record<string, unknown>>,
+  attachmentUrls: string[] = [],
+): DeletedFeedbacks {
   return {
     deletedCount: rows.length,
     screenshotUrls: rows.flatMap((row) =>
       "screenshotUrl" in row ? [typeof row.screenshotUrl === "string" ? row.screenshotUrl : null] : [],
     ),
+    attachmentUrls,
   };
+}
+
+/**
+ * `RETURNING` columns of a comment delete: the id alone, plus its uploaded
+ * images (as JSON text, see {@link uploadedAttachmentUrls}) only when the
+ * caller will clean them up.
+ *
+ * @param id - The comment table's `id` column.
+ * @param uploadedAttachments - Dialect expression of the uploaded `attachments` as JSON text.
+ * @param options - Whether the URLs are needed.
+ */
+export function deletedCommentColumns<IdColumn extends Column>(
+  id: IdColumn,
+  uploadedAttachments: SQL<string | null>,
+  { collectScreenshotUrls }: DeleteFeedbacksOptions,
+): Record<string, IdColumn | SQL<string | null>> {
+  return collectScreenshotUrls ? { id, attachments: uploadedAttachments } : { id };
 }

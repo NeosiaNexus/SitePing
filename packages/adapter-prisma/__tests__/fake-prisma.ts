@@ -11,7 +11,10 @@ import type { SitepingPrismaClient } from "../src/index.js";
  * relation (read only when `include`d, deleted with its feedback like
  * `onDelete: Cascade`), relations read in reverse insertion order unless the
  * `include` orders them, Prisma's rejection of a `skip` outside a signed
- * 64-bit integer, and PostgreSQL's refusal of text it cannot store. Ids are zero-padded so they sort in creation order, like
+ * 64-bit integer, of a NULL filter on a JSON column (real Prisma wants
+ * `Prisma.DbNull`, which the adapter cannot import), and of the
+ * `SitepingComment.attachments` column on a client generated before it, and
+ * PostgreSQL's refusal of text it cannot store. Ids are zero-padded so they sort in creation order, like
  * the roughly time-ordered cuids the schema defaults to. Lets the published
  * conformance suite run against `PrismaStore` without a database.
  */
@@ -30,7 +33,7 @@ type OrderBy = Partial<Record<"createdAt" | "id", "asc" | "desc">>;
 /** What a feedback read asks for besides its own columns. */
 interface Include {
   annotations?: true | { orderBy?: OrderBy | OrderBy[] };
-  comments?: { orderBy?: OrderBy | OrderBy[] };
+  comments?: { orderBy?: OrderBy | OrderBy[]; select?: Record<string, boolean> };
 }
 
 /**
@@ -105,6 +108,26 @@ export function foldLikeMysql(name: string): string {
   return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ +$/, "");
 }
 
+/** The JSON columns of the Siteping models. */
+const JSON_FIELDS: ReadonlySet<string> = new Set(["screenshotRegion", "diagnostics", "attachments"]);
+
+/**
+ * Prisma refuses a plain `null` — bare, `{ not: null }` or `{ equals: null }`
+ * — on a JSON column: it takes `Prisma.DbNull` / `Prisma.JsonNull` only.
+ */
+function refuseJsonNullFilter(where: Where): void {
+  for (const [key, cond] of Object.entries(where)) {
+    if (!JSON_FIELDS.has(key)) continue;
+    const isNullFilter =
+      cond === null ||
+      (typeof cond === "object" &&
+        (("not" in cond && cond.not === null) || ("equals" in cond && cond.equals === null)));
+    if (isNullFilter) {
+      throw new Error(`PrismaClientValidationError: Argument \`${key}\` must not be null — use Prisma.DbNull`);
+    }
+  }
+}
+
 /** `fold` compares `projectName` the way a collation would, rather than exactly. */
 function matches(row: object, where: Where, fold?: (name: string) => string): boolean {
   return Object.entries(where).every(([key, cond]) => {
@@ -121,12 +144,14 @@ function matches(row: object, where: Where, fold?: (name: string) => string): bo
   });
 }
 
-function pick(row: FeedbackRecord, select: Record<string, boolean> | undefined): unknown {
+function pick(row: object, select: Record<string, boolean> | undefined): unknown {
   if (!select) return structuredClone(row);
-  return Object.fromEntries(
-    Object.entries(select)
-      .filter(([, on]) => on)
-      .map(([key]) => [key, (row as unknown as Record<string, unknown>)[key]]),
+  return structuredClone(
+    Object.fromEntries(
+      Object.entries(select)
+        .filter(([, on]) => on)
+        .map(([key]) => [key, (row as Record<string, unknown>)[key]]),
+    ),
   );
 }
 
@@ -139,7 +164,21 @@ export class FakeCommentDelegate {
   rows: CommentRecord[] = [];
   private seq = 0;
 
-  constructor(private readonly feedbackExists: (id: string) => boolean) {}
+  /**
+   * `attachments`: whether the model has the `attachments` column — a client
+   * generated before it refuses the key in a write or a `select`.
+   */
+  constructor(
+    private readonly feedbackExists: (id: string) => boolean,
+    readonly attachments = true,
+  ) {}
+
+  /** Prisma's refusal of a field the generated client does not know. */
+  private refuseUnknown(fields: object | undefined): void {
+    if (!this.attachments && fields && "attachments" in fields) {
+      throw new Error("PrismaClientValidationError: Unknown argument `attachments`");
+    }
+  }
 
   async create({
     data: { feedback, ...data },
@@ -147,11 +186,14 @@ export class FakeCommentDelegate {
     data: Omit<CommentRecord, "id" | "feedbackId" | "createdAt"> & { feedback: { connect: { id: string } } };
   }): Promise<CommentRecord> {
     refuseUnstorableText({ feedback, ...data });
+    this.refuseUnknown(data);
     const feedbackId = feedback.connect.id;
     if (!this.feedbackExists(feedbackId)) throw prismaError("P2025");
     if (this.rows.some((r) => r.clientId === data.clientId)) throw prismaError("P2002");
     const row: CommentRecord = {
       ...data,
+      // A column without a value reads NULL.
+      ...(this.attachments && { attachments: data.attachments ?? null }),
       id: `cm-${String(++this.seq).padStart(6, "0")}`,
       feedbackId,
       createdAt: new Date(),
@@ -160,16 +202,34 @@ export class FakeCommentDelegate {
     return structuredClone(row);
   }
 
-  async findMany({ where, orderBy }: { where: Where; orderBy?: OrderBy | OrderBy[] }): Promise<CommentRecord[]> {
+  async findMany({
+    where,
+    orderBy,
+    select,
+    take,
+  }: {
+    where: Where;
+    orderBy?: OrderBy | OrderBy[];
+    select?: Record<string, boolean>;
+    take?: number;
+  }): Promise<unknown[]> {
     refuseUnstorableText(where);
-    const found = this.rows.filter((r) => matches(r, where));
-    if (!orderBy) return structuredClone(found.reverse());
-    const clauses = Array.isArray(orderBy) ? orderBy : [orderBy];
-    return structuredClone(found.sort((a, b) => compareRows(a, b, clauses)));
+    refuseJsonNullFilter(where);
+    this.refuseUnknown(where);
+    this.refuseUnknown(select);
+    let found = this.rows.filter((r) => matches(r, where));
+    if (!orderBy) found.reverse();
+    else {
+      const clauses = Array.isArray(orderBy) ? orderBy : [orderBy];
+      found.sort((a, b) => compareRows(a, b, clauses));
+    }
+    if (take !== undefined) found = found.slice(0, take);
+    return found.map((row) => pick(row, select));
   }
 
   async findUnique({ where }: { where: { clientId: string } }): Promise<CommentRecord | null> {
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     const row = this.rows.find((r) => r.clientId === where.clientId);
     return row ? structuredClone(row) : null;
   }
@@ -184,6 +244,7 @@ export class FakeCommentDelegate {
 
   async deleteMany({ where }: { where: Where }): Promise<{ count: number }> {
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     const before = this.rows.length;
     this.rows = this.rows.filter((r) => !matches(r, where));
     return { count: before - this.rows.length };
@@ -191,6 +252,7 @@ export class FakeCommentDelegate {
 
   async count({ where }: { where: Where }): Promise<number> {
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     return this.rows.filter((r) => matches(r, where)).length;
   }
 }
@@ -209,10 +271,14 @@ export class FakeFeedbackDelegate {
     const annotationOrder = typeof include?.annotations === "object" ? include.annotations.orderBy : undefined;
     const record = { ...stored, annotations: ordered(stored.annotations, annotationOrder) };
     if (!include?.comments || !this.comments) return record;
-    const orderBy = include.comments.orderBy;
+    const { orderBy, select } = include.comments;
     return {
       ...record,
-      comments: await this.comments.findMany({ where: { feedbackId: row.id }, ...(orderBy ? { orderBy } : {}) }),
+      comments: (await this.comments.findMany({
+        where: { feedbackId: row.id },
+        ...(orderBy ? { orderBy } : {}),
+        ...(select ? { select } : {}),
+      })) as CommentRecord[],
     };
   }
 
@@ -263,6 +329,7 @@ export class FakeFeedbackDelegate {
       throw new Error(`PrismaClientValidationError: Invalid value for argument \`skip\`: ${skip}`);
     }
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     let result = this.rows.map((r, index) => ({ r, index })).filter(({ r }) => matches(r, where, this.foldProjectName));
     if (orderBy) {
       const clauses = Array.isArray(orderBy) ? orderBy : [orderBy];
@@ -293,6 +360,7 @@ export class FakeFeedbackDelegate {
     select?: Record<string, boolean>;
   }): Promise<unknown> {
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     const row = this.rows.find((r) => (where.id !== undefined ? r.id === where.id : r.clientId === where.clientId));
     if (!row) return null;
     return select ? pick(row, select) : this.read(row, include);
@@ -314,17 +382,21 @@ export class FakeFeedbackDelegate {
     return this.read(row, include);
   }
 
-  async delete({ where }: { where: { id: string } }): Promise<FeedbackRecord> {
+  /** Like Prisma, an `include` is read before the row and its cascade go. */
+  async delete({ where, include }: { where: { id: string }; include?: Include }): Promise<FeedbackRecord> {
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     const index = this.rows.findIndex((r) => r.id === where.id);
     if (index === -1) throw prismaError("P2025");
+    const deleted = include ? await this.read(this.rows[index] as FeedbackRecord, include) : undefined;
     const [row] = this.rows.splice(index, 1);
     await this.cascade([where.id]);
-    return structuredClone(row as FeedbackRecord);
+    return deleted ?? structuredClone(row as FeedbackRecord);
   }
 
   async deleteMany({ where }: { where: Where }): Promise<{ count: number }> {
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     const doomed = this.rows.filter((r) => matches(r, where, this.foldProjectName));
     this.rows = this.rows.filter((r) => !matches(r, where, this.foldProjectName));
     await this.cascade(doomed.map((r) => r.id));
@@ -333,30 +405,60 @@ export class FakeFeedbackDelegate {
 
   async count({ where }: { where: Where }): Promise<number> {
     refuseUnstorableText(where);
+    refuseJsonNullFilter(where);
     return this.rows.filter((r) => matches(r, where, this.foldProjectName)).length;
   }
+}
+
+/** The part of Prisma's runtime data model `PrismaStore` reads: the fields of each model. */
+interface FakeRuntimeDataModel {
+  models: Record<string, { fields: { name: string }[] }>;
 }
 
 /**
  * A `SitepingPrismaClient` backed by fresh fake delegates — without the
  * comment model when `comments: false`, like a client generated from a schema
- * synced before threads, and comparing project names like MySQL with
- * `mysqlCollation: true`.
+ * synced before threads, without the comment `attachments` column when
+ * `commentAttachments: false` (synced before images), without the runtime
+ * data model a store detects that column from when `dataModel: false`, and
+ * comparing project names like MySQL with `mysqlCollation: true`.
  */
 export function fakePrisma({
   comments = true,
+  commentAttachments = true,
+  dataModel = true,
   mysqlCollation = false,
 }: {
   comments?: boolean;
+  commentAttachments?: boolean;
+  dataModel?: boolean;
   mysqlCollation?: boolean;
 } = {}): SitepingPrismaClient & {
   sitepingFeedback: FakeFeedbackDelegate;
   sitepingComment?: FakeCommentDelegate;
+  _runtimeDataModel?: FakeRuntimeDataModel;
 } {
   const sitepingFeedback = new FakeFeedbackDelegate();
   if (mysqlCollation) sitepingFeedback.foldProjectName = foldLikeMysql;
   if (!comments) return { sitepingFeedback };
-  const sitepingComment = new FakeCommentDelegate((id) => sitepingFeedback.exists(id));
+  const sitepingComment = new FakeCommentDelegate((id) => sitepingFeedback.exists(id), commentAttachments);
   sitepingFeedback.comments = sitepingComment;
-  return { sitepingFeedback, sitepingComment };
+  const commentFields = [
+    "id",
+    "feedbackId",
+    "body",
+    "authorName",
+    "authorEmail",
+    "authorRole",
+    "clientId",
+    "createdAt",
+  ];
+  if (commentAttachments) commentFields.push("attachments");
+  return {
+    sitepingFeedback,
+    sitepingComment,
+    ...(dataModel && {
+      _runtimeDataModel: { models: { SitepingComment: { fields: commentFields.map((name) => ({ name })) } } },
+    }),
+  };
 }

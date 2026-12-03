@@ -15,7 +15,7 @@
  * them after its validation, which drops the keys it does not know.
  */
 
-import type { AnnotationRecord, CommentRecord, FeedbackRecord } from "@siteping/core";
+import type { AnnotationRecord, CommentAttachment, CommentRecord, FeedbackRecord } from "@siteping/core";
 
 /** A decision for every field of `T`: `true` sends it, `false` never does. */
 type FieldList<T> = { readonly [K in keyof T]-?: boolean };
@@ -86,13 +86,17 @@ const COMMENT_FIELDS = {
   // The dedup secret of a reply, kept like a feedback's.
   clientId: false,
   createdAt: true,
+  // Sent only when the comment has some, each image as its `url` alone.
+  attachments: true,
 } as const satisfies FieldList<CommentRecord>;
 
 /** What leaves the server of an annotation. */
 export type AnnotationFields = SentFields<AnnotationRecord, typeof ANNOTATION_FIELDS>;
 
-/** What leaves the server of a comment. */
-export type CommentFields = SentFields<CommentRecord, typeof COMMENT_FIELDS>;
+/** What leaves the server of a comment: its images only when it has some, never a stored `null`. */
+export type CommentFields = Omit<SentFields<CommentRecord, typeof COMMENT_FIELDS>, "attachments"> & {
+  attachments?: CommentAttachment[] | undefined;
+};
 
 /** What leaves the server of a feedback: its thread only when the store keeps one. */
 export type FeedbackFields = SentFields<FeedbackOwnFields, typeof FEEDBACK_FIELDS> & {
@@ -108,9 +112,30 @@ function pick<T, List extends FieldList<T>>(record: T, list: List): SentFields<T
   ) as SentFields<T, List>;
 }
 
+/**
+ * A comment's images as they leave the server: each one's `url` alone, the
+ * key left out when there are none — a SQL row reads `null` then. A value a
+ * store holds that is not a list of `{ url }` sends nothing.
+ */
+function sentAttachments(attachments: unknown): CommentAttachment[] | undefined {
+  if (!Array.isArray(attachments)) return undefined;
+  const urls = attachments.flatMap((attachment: unknown) =>
+    typeof attachment === "object" &&
+    attachment !== null &&
+    "url" in attachment &&
+    typeof attachment.url === "string" &&
+    attachment.url.length > 0
+      ? [{ url: attachment.url }]
+      : [],
+  );
+  return urls.length > 0 ? urls : undefined;
+}
+
 /** A comment's documented fields. Never mutates the input. */
 export function commentFields(comment: CommentRecord): CommentFields {
-  return pick(comment, COMMENT_FIELDS);
+  const { attachments, ...fields } = pick(comment, COMMENT_FIELDS);
+  const sent = sentAttachments(attachments);
+  return sent ? { ...fields, attachments: sent } : fields;
 }
 
 /**

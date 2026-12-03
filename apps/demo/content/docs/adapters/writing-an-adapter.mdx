@@ -152,6 +152,8 @@ Implement it whenever your store serves more than one project. When it's absent,
 
 `buildCommentRecord(data, { id, feedbackId })` builds the record, and `createCollectionStore` implements all three methods when you pass `comments: true`. Pass it once `load` hands back each comment's `createdAt` as a `Date` — a JSON backend revives it like the record's own dates. Threads are off by default, so a snapshot adapter written before them keeps its surface, and its storage format, when the kit updates.
 
+**Images in replies.** Set `commentAttachments: true` on your store once `addComment` keeps `data.attachments` (`{ dataUrl }[]`, at most 4) and returns them as `attachments: { url }[]`. Without it, the handler answers a reply with images `501` rather than letting your store drop them. A store that sets it never stores a reply without the images it was sent with: when one cannot be stored, it throws `StorePersistenceError` and keeps nothing. It refuses a reply before uploading anything when the reply would be refused anyway, and it throws `StoreLimitError` for a `client` reply with images on a thread that already holds `MAX_ATTACHED_COMMENTS_PER_FEEDBACK` (10) of them. Upload through your `ScreenshotStorage` like a screenshot, or keep the data URLs inline. `createCollectionStore` does it inline when you pass `commentAttachments: true` beside `comments: true`.
+
 ## Prove it: the conformance suite
 
 The same suite the first-party adapters run. Point it at a factory that returns a fresh, empty store and it exercises the whole contract — about 70 tests:

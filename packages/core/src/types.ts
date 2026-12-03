@@ -876,6 +876,51 @@ export const COMMENT_BODY_MAX_LENGTH = 5000;
  */
 export const MAX_COMMENTS_PER_FEEDBACK = 100;
 
+/** Most images one comment carries. */
+export const MAX_COMMENT_ATTACHMENTS = 4;
+
+/**
+ * Longest data URL one comment image may be, in characters — the cap of a
+ * feedback's `screenshotDataUrl`.
+ */
+export const COMMENT_ATTACHMENT_MAX_LENGTH = 1_500_000;
+
+/**
+ * Longest the data URLs of one comment may be together, in characters: a
+ * reply with every image still fits the server's default 4 MB body cap.
+ */
+export const COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH = 2_000_000;
+
+/**
+ * Most `client` comments carrying images one thread holds — on top of
+ * `MAX_COMMENTS_PER_FEEDBACK`. List responses embed whole threads, and a
+ * store without a `ScreenshotStorage` keeps every image inline: this bounds
+ * what one thread weighs then. `team` comments neither count nor meet it.
+ * Stores enforce it with `StoreLimitError`.
+ */
+export const MAX_ATTACHED_COMMENTS_PER_FEEDBACK = 10;
+
+/**
+ * An image attached to a comment. `url` is what clients render as
+ * `<img src>`: an `https://…` URL from the store's `ScreenshotStorage`, or
+ * a `data:image/…;base64,…` URL kept inline by a store without one — as the
+ * feedback's own `screenshotUrl`. Clients render only URLs that pass
+ * `isSafeImageUrl`.
+ */
+export interface CommentAttachment {
+  url: string;
+}
+
+/**
+ * An image submitted with a comment: a base64 `data:image/(jpeg|png|webp)`
+ * URL, at most `COMMENT_ATTACHMENT_MAX_LENGTH` characters. The widget
+ * re-encodes every picked or pasted image through a canvas first, which
+ * drops its metadata (EXIF, GPS).
+ */
+export interface CommentAttachmentInput {
+  dataUrl: string;
+}
+
 /** A persisted comment returned by the store. */
 export interface CommentRecord {
   id: string;
@@ -892,6 +937,12 @@ export interface CommentRecord {
   /** Client-generated id — `addComment` is idempotent on it, so a retried post never duplicates a reply. */
   clientId: string;
   createdAt: Date;
+  /**
+   * Images attached to the comment, in submission order. Absent, `null` (a
+   * SQL row without any) and `[]` all read as none: a store that predates
+   * attachments, or does not keep them, leaves it out.
+   */
+  attachments?: CommentAttachment[] | null | undefined;
 }
 
 /** Input of `SitepingStore.addComment`. */
@@ -901,6 +952,12 @@ export interface CommentCreateInput {
   authorEmail: string;
   authorRole: CommentAuthorRole;
   clientId: string;
+  /**
+   * Images to attach, at most `MAX_COMMENT_ATTACHMENTS`. Only a store that
+   * declares `SitepingStore.commentAttachments` keeps them; `[]` is the same
+   * as none.
+   */
+  attachments?: CommentAttachmentInput[] | undefined;
 }
 
 /**
@@ -1212,6 +1269,25 @@ export interface SitepingStore {
    * persisted.
    */
   deleteComment?(feedbackId: string, commentId: string): Promise<void>;
+  /**
+   * Optional — `true` when `addComment` keeps the images of
+   * `CommentCreateInput.attachments` and returns them on
+   * `CommentRecord.attachments`. A store without it has no comment images:
+   * HTTP handlers answer a reply carrying some with 501 and clients hide
+   * their attach button, rather than a store written before attachments
+   * dropping them silently.
+   *
+   * A store that sets it never stores a comment without the images it was
+   * sent: when one cannot be stored (a failed upload), it throws
+   * `StorePersistenceError` and keeps nothing, so a retry of the same
+   * `clientId` can still store them. Images are refused before anything is
+   * uploaded when the comment would be (missing feedback, a full thread), and
+   * `StoreLimitError` is thrown when a `client` comment with images meets a
+   * thread already holding `MAX_ATTACHED_COMMENTS_PER_FEEDBACK` of them.
+   * Uploaded images are passed to `ScreenshotStorage.delete` with their
+   * comment, their feedback or their project.
+   */
+  readonly commentAttachments?: boolean | undefined;
 }
 
 /** Payload sent from the widget to the server when submitting feedback. */
@@ -1452,7 +1528,12 @@ export type AnnotationResponse = Prettify<Serialized<AnnotationRecord>>;
  * `authorEmail` is redacted on the same terms as the feedback's.
  */
 export type CommentResponse = Prettify<
-  Serialized<Omit<CommentRecord, "clientId">> & {
+  Serialized<Omit<CommentRecord, "clientId" | "attachments">> & {
+    /**
+     * The comment's images — sent by `@siteping/server` only when it has
+     * some, so absent reads as none.
+     */
+    attachments?: CommentAttachment[] | undefined;
     /**
      * What the requester may do with this comment — always sent by
      * `@siteping/server`. Absent from servers that predate it, and in store
@@ -1473,7 +1554,7 @@ export type CommentResponse = Prettify<
  * server that predates it sends none: read that as 0. The OpenAPI document
  * shipped as `@siteping/server/openapi.json` describes this version.
  */
-export const SITEPING_PROTOCOL_VERSION = 1;
+export const SITEPING_PROTOCOL_VERSION = 2;
 
 /** What the store behind an endpoint supports — advertised on every list response. */
 export interface SitepingCapabilities {
@@ -1485,6 +1566,13 @@ export interface SitepingCapabilities {
    * leaves it out.
    */
   deleteComments?: boolean | undefined;
+  /**
+   * Whether comments can carry images: the store declares
+   * `commentAttachments` and the server's `commentAttachments` option is not
+   * `false`. Sent by `@siteping/server` from protocol 2; absent reads as
+   * `false`.
+   */
+  commentAttachments?: boolean | undefined;
 }
 
 /** Paginated `FeedbackResponse` shape returned by the API. */

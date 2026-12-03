@@ -24,6 +24,7 @@
  */
 
 import {
+  type CommentAttachment,
   type CommentResponse,
   type FeedbackRecord,
   type FeedbackStatus,
@@ -236,7 +237,12 @@ export type GenericWebhookDeletionPayload = SitepingDeletionTarget;
  * project its feedback belongs to. The author's email is unredacted, like
  * the feedback's in {@link GenericWebhookPayload}.
  */
-export type GenericWebhookCommentPayload = Prettify<Serialized<Omit<SitepingCreatedComment, "clientId">>>;
+export type GenericWebhookCommentPayload = Prettify<
+  Serialized<Omit<SitepingCreatedComment, "clientId" | "attachments">> & {
+    /** The reply's images — left out when it has none. Inline data URLs when the store has no `ScreenshotStorage`. */
+    attachments?: CommentAttachment[] | undefined;
+  }
+>;
 
 /**
  * The generic body of each {@link WebhookEvent} — what a `"generic"` receiver
@@ -411,8 +417,19 @@ function buildSlackDeletionPayload(target: SitepingDeletionTarget): SlackWebhook
   ]);
 }
 
+/**
+ * How many images a reply carries, as the chat messages say it — `null` for
+ * none. Never their URLs: an inline image is a megabyte-sized data URL.
+ */
+function attachmentCount(comment: SitepingCreatedComment): string | null {
+  const count = commentFields(comment).attachments?.length ?? 0;
+  if (count === 0) return null;
+  return count === 1 ? "1 image attached" : `${count} images attached`;
+}
+
 /** Slack message for `comment.created`. */
 function buildSlackCommentPayload(comment: SitepingCreatedComment): SlackWebhookPayload {
+  const images = attachmentCount(comment);
   return slackMessage(
     `New ${comment.authorRole} reply from ${comment.authorName}`,
     escapeSlackText(truncate(comment.body)),
@@ -420,6 +437,7 @@ function buildSlackCommentPayload(comment: SitepingCreatedComment): SlackWebhook
       slackProject(comment.projectName),
       `*Feedback:* ${slackField(comment.feedbackId, SLACK_TEXT_MAX - 12)}`,
       slackFrom(comment.authorName, comment.authorEmail),
+      ...(images ? [`*Attachments:* ${images}`] : []),
     ],
   );
 }
@@ -594,6 +612,7 @@ function buildDiscordCommentPayload(comment: SitepingCreatedComment): DiscordWeb
   // Two halves + " ()" stay under the field-value limit; a reply from the
   // dashboard may carry no email at all.
   const authorHalf = Math.floor((DISCORD_FIELD_VALUE_MAX - 3) / 2);
+  const images = attachmentCount(comment);
   const author = comment.authorEmail
     ? `${escapeDiscordText(comment.authorName, authorHalf)} (${escapeDiscordText(comment.authorEmail, authorHalf)})`
     : escapeDiscordText(comment.authorName, DISCORD_FIELD_VALUE_MAX);
@@ -606,6 +625,7 @@ function buildDiscordCommentPayload(comment: SitepingCreatedComment): DiscordWeb
       fields: [
         { name: "Feedback", value: escapeDiscordText(comment.feedbackId, DISCORD_FIELD_VALUE_MAX), inline: true },
         { name: "Author", value: author, inline: true },
+        ...(images ? [{ name: "Attachments", value: images, inline: true }] : []),
       ],
       timestamp: new Date(comment.createdAt).toISOString(),
     },

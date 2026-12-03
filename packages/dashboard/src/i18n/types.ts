@@ -77,6 +77,10 @@ export interface Translations {
   "comments.send": string;
   "comments.delete": string;
   "comments.failed": string;
+  /** Alt text of an image attached to a reply — `{number}` of `{count}`. */
+  "comments.imageAlt": string;
+  /** Accessible name of the button zooming a reply's image. */
+  "comments.zoomImage": string;
 
   // Footer hint bar
   "hints.navigate": string;

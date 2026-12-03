@@ -22,8 +22,14 @@ import {
   isStoreLimit,
   isStoreNotFound,
   isStorePersistence,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENT_ATTACHMENTS,
   MAX_COMMENTS_PER_FEEDBACK,
 } from "./types.js";
+
+/** A 1×1 PNG — the smallest image a comment attachment can be. */
+const TINY_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 // ---------------------------------------------------------------------------
 // Test fixture
@@ -997,7 +1003,10 @@ export function testSitepingStore(
           commentInput({ body: "Fixed in the next deploy", authorEmail: "" }),
         );
 
-        expect(first).toEqual({
+        // A reply without images: no `attachments` key, or `null` (a SQL row reads NULL).
+        const { attachments, ...stored } = first;
+        expect(attachments ?? null).toBeNull();
+        expect(stored).toEqual({
           id: expect.any(String),
           feedbackId: fb.id,
           body: "Still broken on staging",
@@ -1166,6 +1175,90 @@ export function testSitepingStore(
           const comment = await store.addComment(fresh.id, commentInput({ clientId }));
           expect(comment.feedbackId).toBe(fresh.id);
         }
+      });
+
+      // Attachments (`commentAttachments`) — skipped for a store that does not declare them.
+
+      /** The `url`s a comment's images are read back with, `[]` for none. */
+      const imageUrls = (comment: { attachments?: Array<{ url: string }> | null | undefined } | undefined) =>
+        (comment?.attachments ?? []).map((attachment) => attachment.url);
+
+      it("keeps a reply's images in order and returns them on every read (when commentAttachments)", async () => {
+        if (!store.addComment || !store.commentAttachments) return;
+
+        const fb = await store.createFeedback(createInput({ clientId: "pictured" }));
+        const images = Array.from({ length: MAX_COMMENT_ATTACHMENTS }, () => ({ dataUrl: TINY_PNG }));
+        const comment = await store.addComment(fb.id, commentInput({ attachments: images }));
+        const plain = await store.addComment(fb.id, commentInput());
+
+        const urls = imageUrls(comment);
+        expect(urls).toHaveLength(MAX_COMMENT_ATTACHMENTS);
+        for (const url of urls) expect(url).toEqual(expect.any(String));
+        expect(imageUrls(plain)).toEqual([]);
+        for (const thread of await threadsOf("pictured")) {
+          expect(thread?.map((c) => c.id)).toEqual([comment.id, plain.id]);
+          expect(imageUrls(thread?.[0])).toEqual(urls);
+          expect(imageUrls(thread?.[1])).toEqual([]);
+        }
+      });
+
+      it("returns the stored images for a replayed reply, without storing them again (when commentAttachments)", async () => {
+        if (!store.addComment || !store.commentAttachments) return;
+
+        const fb = await store.createFeedback(createInput({ clientId: "pictured-replay" }));
+        const input = commentInput({ attachments: [{ dataUrl: TINY_PNG }] });
+        const first = await store.addComment(fb.id, input);
+
+        await expect(store.addComment(fb.id, input)).resolves.toEqual(first);
+        for (const thread of await threadsOf("pictured-replay")) expect(thread).toEqual([first]);
+      });
+
+      it("refuses images for an unknown feedback with StoreNotFoundError (when commentAttachments)", async () => {
+        if (!store.addComment || !store.commentAttachments) return;
+
+        await expect(
+          store.addComment("unknown-id", commentInput({ attachments: [{ dataUrl: TINY_PNG }] })),
+        ).rejects.toSatisfy(isStoreNotFound);
+      });
+
+      it(`refuses a client reply with images past ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK} per thread, never one without or a team one (when commentAttachments)`, async () => {
+        if (!store.addComment || !store.commentAttachments) return;
+        const pictured = (authorRole: "client" | "team" = "client") =>
+          commentInput({ authorRole, attachments: [{ dataUrl: TINY_PNG }] });
+
+        const fb = await store.createFeedback(createInput({ clientId: "pictured-full" }));
+        // The team's images neither count nor meet the cap.
+        await store.addComment(fb.id, pictured("team"));
+        for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK; i++) await store.addComment(fb.id, pictured());
+
+        await expect(store.addComment(fb.id, pictured())).rejects.toSatisfy(isStoreLimit);
+        await expect(store.addComment(fb.id, commentInput({ authorRole: "client" }))).resolves.toMatchObject({
+          authorRole: "client",
+        });
+        await expect(store.addComment(fb.id, pictured("team"))).resolves.toMatchObject({ authorRole: "team" });
+        for (const thread of await threadsOf("pictured-full")) {
+          expect(thread).toHaveLength(MAX_ATTACHED_COMMENTS_PER_FEEDBACK + 3);
+        }
+      });
+
+      it("deletes a reply with images, and a thread holding some with its feedback (when commentAttachments)", async () => {
+        if (!store.addComment || !store.deleteComment || !store.commentAttachments) return;
+
+        const fb = await store.createFeedback(createInput({ clientId: "pictured-pruned" }));
+        const bulk = await store.createFeedback(
+          createInput({ projectName: "pictured-wiped", clientId: "pictured-bulk" }),
+        );
+        const doomed = await store.addComment(fb.id, commentInput({ attachments: [{ dataUrl: TINY_PNG }] }));
+        const kept = await store.addComment(fb.id, commentInput());
+        await store.addComment(bulk.id, commentInput({ attachments: [{ dataUrl: TINY_PNG }] }));
+
+        await store.deleteComment(fb.id, doomed.id);
+        for (const thread of await threadsOf("pictured-pruned")) expect(thread).toEqual([kept]);
+
+        await store.deleteFeedback(fb.id);
+        await store.deleteAllFeedbacks("pictured-wiped");
+        expect(await store.findByClientId("pictured-pruned")).toBeNull();
+        expect(await store.findByClientId("pictured-bulk")).toBeNull();
       });
 
       it("keeps every comment and status change when they race on one store (when implemented)", async () => {

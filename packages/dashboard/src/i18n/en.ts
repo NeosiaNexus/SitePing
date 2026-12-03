@@ -76,6 +76,8 @@ export const en: Translations = {
   "comments.send": "Send",
   "comments.delete": "Delete reply",
   "comments.failed": "Something went wrong. Try again.",
+  "comments.imageAlt": "Attached image {number} of {count}",
+  "comments.zoomImage": "Zoom image",
 
   // Footer hint bar
   "hints.navigate": "navigate",

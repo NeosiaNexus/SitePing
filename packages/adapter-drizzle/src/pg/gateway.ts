@@ -1,13 +1,31 @@
-import { and, type Column, count, eq, getTableColumns, inArray, type SQL, sql, type WithSubquery } from "drizzle-orm";
+import {
+  and,
+  type Column,
+  count,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  type SQL,
+  sql,
+  type WithSubquery,
+} from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { INLINE_SCREENSHOT_URL_LIKE_PATTERN } from "../constants/screenshots.js";
 import { CASE_INSENSITIVE_LIKE_OPERATOR } from "../constants/search.js";
 import {
+  COMMENT_ATTACHMENT_ALIAS,
   GREATEST_VALUE_FUNCTION,
   INSERTED_ANNOTATIONS_CTE_ALIAS,
   INSERTED_FEEDBACK_CTE_ALIAS,
 } from "../constants/sql.js";
-import { guardedCommentInsert } from "../shared/comments.js";
-import { deletedFeedbackColumns, toDeletedFeedbacks } from "../shared/deletes.js";
+import { clientCommentsOfThread, guardedCommentInsert } from "../shared/comments.js";
+import {
+  deletedCommentColumns,
+  deletedFeedbackColumns,
+  toDeletedFeedbacks,
+  uploadedAttachmentUrls,
+} from "../shared/deletes.js";
 import { feedbackRecordColumns, newestFeedbackFirst } from "../shared/feedbacks.js";
 import { buildFeedbackWhere, withSearchableMessage } from "../shared/filters.js";
 import type { FeedbackFilter, SitepingSqlGateway } from "../shared/gateway.js";
@@ -46,6 +64,32 @@ export function createPgGateway(
     const [totals] = await db.select({ total: count() }).from(sitepingFeedbacks).where(where);
     return totals?.total ?? 0;
   };
+  // A comment's `attachments` as JSON text — never parsed by the driver — or
+  // NULL when its images are inline: data URLs are never read back for cleanup.
+  const uploadedAttachments = sql<
+    string | null
+  >`CASE WHEN ${sitepingComments.attachments}->0->>'url' LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN} THEN NULL ELSE CAST(${sitepingComments.attachments} AS text) END`;
+  /**
+   * Uploaded image URLs of the comments of `feedbackIds`, grouped by feedback
+   * — read before the feedbacks are deleted (the delete cascades to them).
+   */
+  const findAttachmentUrls = async (feedbackIds: readonly string[]): Promise<Map<string, string[]>> => {
+    const rows = await db
+      .select({ feedbackId: sitepingComments.feedbackId, attachments: uploadedAttachments })
+      .from(sitepingComments)
+      .where(and(inArray(sitepingComments.feedbackId, [...feedbackIds]), isNotNull(sitepingComments.attachments)));
+    const byFeedback = new Map<string, string[]>();
+    for (const row of rows) {
+      const urls = uploadedAttachmentUrls([row.attachments]);
+      byFeedback.set(row.feedbackId, [...(byFeedback.get(row.feedbackId) ?? []), ...urls]);
+    }
+    return byFeedback;
+  };
+  /** The attachment URLs of the feedbacks a delete actually removed (a concurrent delete may have taken some). */
+  const attachmentUrlsOf = (
+    byFeedback: Map<string, string[]>,
+    deleted: ReadonlyArray<Record<string, unknown>>,
+  ): string[] => deleted.flatMap((row) => (typeof row.id === "string" ? (byFeedback.get(row.id) ?? []) : []));
 
   return {
     /**
@@ -124,11 +168,18 @@ export function createPgGateway(
         .limit(1);
       return row ?? null;
     },
-    async insertComment(comment, maxComments) {
+    async countClientComments(feedbackId) {
+      const [counts] = await db
+        .select({ comments: count(), attachedComments: count(sitepingComments.attachments) })
+        .from(sitepingComments)
+        .where(clientCommentsOfThread(sitepingComments, feedbackId));
+      return { comments: counts?.comments ?? 0, attachedComments: counts?.attachedComments ?? 0 };
+    },
+    async insertComment(comment, caps) {
       const { values, condition } = guardedCommentInsert(
         { feedbacks: sitepingFeedbacks, comments: sitepingComments },
         comment,
-        maxComments,
+        caps,
       );
       const inserted = await db
         .insert(sitepingComments)
@@ -137,12 +188,12 @@ export function createPgGateway(
         .returning({ id: sitepingComments.id });
       return inserted.length > 0;
     },
-    async deleteComment(feedbackId, commentId) {
-      const deleted = await db
+    async deleteComment(feedbackId, commentId, options) {
+      const [deleted] = await db
         .delete(sitepingComments)
         .where(and(eq(sitepingComments.id, commentId), eq(sitepingComments.feedbackId, feedbackId)))
-        .returning({ id: sitepingComments.id });
-      return deleted.length > 0;
+        .returning(deletedCommentColumns(sitepingComments.id, uploadedAttachments, options));
+      return deleted ? { attachmentUrls: uploadedAttachmentUrls([deleted.attachments]) } : null;
     },
     async findByClientId(clientId) {
       const [row] = await db
@@ -172,36 +223,55 @@ export function createPgGateway(
         .returning(feedbackColumns);
       return row ?? null;
     },
+    // The thread's images are read before the delete: a comment posted in between
+    // goes with its feedback, its images left in the storage as orphans.
     async deleteById(id, options) {
+      const attachmentUrls = options.collectScreenshotUrls ? await findAttachmentUrls([id]) : new Map();
       const rows = await db
         .delete(sitepingFeedbacks)
         .where(eq(sitepingFeedbacks.id, id))
         .returning(deletedFeedbackColumns(sitepingFeedbacks, options));
-      return rows.length > 0 ? toDeletedFeedbacks(rows) : null;
+      return rows.length > 0 ? toDeletedFeedbacks(rows, attachmentUrlsOf(attachmentUrls, rows)) : null;
     },
     // Annotations and comments follow their feedback through the `ON DELETE CASCADE` foreign keys.
     async deleteByProject(projectName) {
       await db.delete(sitepingFeedbacks).where(eq(sitepingFeedbacks.projectName, projectName));
     },
+    // The chunk and its threads' images are read first, then exactly those ids
+    // deleted: rows a concurrent delete removed in between are skipped (and so
+    // are their images), and a comment posted in between goes with its
+    // feedback, its images left in the storage as orphans.
     async deleteProjectChunk(projectName, chunkSize) {
-      const chunkIds = db
+      const chunk = await db
         .select({ id: sitepingFeedbacks.id })
         .from(sitepingFeedbacks)
         .where(eq(sitepingFeedbacks.projectName, projectName))
         .orderBy(sitepingFeedbacks.id)
         .limit(chunkSize);
+      const chunkIds = chunk.map((row) => row.id);
+      const attachmentUrls = chunkIds.length > 0 ? await findAttachmentUrls(chunkIds) : new Map<string, string[]>();
       const rows = await db
         .delete(sitepingFeedbacks)
         .where(inArray(sitepingFeedbacks.id, chunkIds))
         .returning(deletedFeedbackColumns(sitepingFeedbacks, { collectScreenshotUrls: true }));
-      return toDeletedFeedbacks(rows);
+      return toDeletedFeedbacks(rows, attachmentUrlsOf(attachmentUrls, rows));
     },
     async findReferencedScreenshotUrls(screenshotUrls) {
-      const rows = await db
-        .selectDistinct({ screenshotUrl: sitepingFeedbacks.screenshotUrl })
-        .from(sitepingFeedbacks)
-        .where(inArray(sitepingFeedbacks.screenshotUrl, [...screenshotUrls]));
-      return new Set(rows.flatMap((row) => (row.screenshotUrl === null ? [] : [row.screenshotUrl])));
+      const attachment = sql.identifier(COMMENT_ATTACHMENT_ALIAS);
+      const attachmentUrl = sql<string | null>`${attachment}.value->>'url'`;
+      // A value that is not an array (a row the host application wrote) expands to nothing.
+      const attachmentsArray = sql`CASE WHEN jsonb_typeof(${sitepingComments.attachments}) = 'array' THEN ${sitepingComments.attachments} END`;
+      const [feedbackRows, commentRows] = await Promise.all([
+        db
+          .selectDistinct({ url: sitepingFeedbacks.screenshotUrl })
+          .from(sitepingFeedbacks)
+          .where(inArray(sitepingFeedbacks.screenshotUrl, [...screenshotUrls])),
+        db
+          .selectDistinct({ url: attachmentUrl })
+          .from(sql`${sitepingComments} CROSS JOIN LATERAL jsonb_array_elements(${attachmentsArray}) AS ${attachment}`)
+          .where(inArray(attachmentUrl, [...screenshotUrls])),
+      ]);
+      return new Set([...feedbackRows, ...commentRows].flatMap((row) => (row.url === null ? [] : [row.url])));
     },
   };
 }

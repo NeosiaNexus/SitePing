@@ -162,6 +162,12 @@ Sur Prisma 5 et 6, `db push` et `migrate dev` régénèrent aussi le client ; Pr
 
 Un fil revient du plus ancien au plus récent. Un envoi se rattache à son feedback, donc un feedback inconnu donne un `404` quel que soit le provider, et le `clientId` unique fait qu'un envoi rejoué renvoie le commentaire enregistré. La limite de 100 commentaires `client` est un comptage avant l'insertion : des envois qui se disputent la dernière place libre peuvent la dépasser.
 
+### Images dans les réponses
+
+Les [images dans les réponses](/fr/docs/comments#images-dans-les-réponses) vivent dans une colonne nullable `attachments Json?` de `SitepingComment`. `PrismaStore` cherche cette colonne dans le client généré et ne garde les images que s'il la trouve, donc un schéma synchronisé avant elle continue de fonctionner : la liste n'annonce pas d'images, le widget n'en propose pas, et rien n'est écrit dans la colonne. Pour les activer, lancez les trois mêmes commandes que plus haut (`sync` ajoute la colonne). L'option `commentAttachments` du handler atteint aussi le store intégré : `false` laisse les images désactivées, `true` se porte garant de la colonne quand votre version de Prisma la cache à la vérification.
+
+Chaque image passe par `screenshotStorage` comme la capture du feedback, avec pour `feedbackId` le feedback dont le fil contient la réponse. Sans stockage, l'image est gardée en ligne. Contrairement à une capture, un envoi qui échoue fait échouer la réponse : les images déjà envoyées sont supprimées et rien n'est enregistré, donc la relance du widget peut encore les enregistrer. Supprimer une réponse, son feedback ou son projet passe ses images envoyées à `delete`.
+
 ## Stockage des captures
 
 Par défaut, les captures sont stockées en ligne sous forme d'URL `data:` dans la colonne `screenshotUrl` — parfait pour essayer, lourd pour une vraie base. En production, branchez un `ScreenshotStorage`. [`@siteping/screenshot-storage`](/fr/docs/adapters/screenshot-storage) en fournit un pour Cloudflare R2, AWS S3 et les autres buckets compatibles S3, Cloudflare Images, votre disque ou votre base de données :
