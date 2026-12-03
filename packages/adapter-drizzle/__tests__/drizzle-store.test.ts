@@ -13,7 +13,7 @@ import {
   SCREENSHOT_DELETE_CONCURRENCY,
   type ScreenshotStorage,
 } from "@siteping/core";
-import { count, getTableName, isNull, sql } from "drizzle-orm";
+import { count, eq, getTableName, isNull, sql } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { withReplicas as withPgReplicas } from "drizzle-orm/pg-core";
 import { withReplicas as withSQLiteReplicas } from "drizzle-orm/sqlite-core";
@@ -198,6 +198,8 @@ interface DialectUnderTest {
     countComments(): Promise<number>;
     /** Comment rows whose `attachments` is SQL NULL — not JSON `null`, not `[]`. */
     countCommentsWithSqlNullAttachments(): Promise<number>;
+    /** Overwrite one comment's `attachments` with any JSON value, as the host application could. */
+    setCommentAttachmentsAsApplication(commentId: string, value: unknown): Promise<void>;
     /** Write through the same `db` as the host application would — an insert and a bulk update, outside the store. */
     writeAsApplication(): Promise<void>;
     /** Insert one feedback row through the exported table, as the host application would — no internal column set. */
@@ -245,6 +247,12 @@ const dialects: DialectUnderTest[] = [
           createPgSitepingStore(database.withDriverCallInterceptor(intercept), { ...options, tables }),
         countAnnotations: async () => (await database.db.select().from(tables.sitepingAnnotations)).length,
         countComments: async () => (await database.db.select().from(tables.sitepingComments)).length,
+        async setCommentAttachmentsAsApplication(commentId, value) {
+          await database.db
+            .update(tables.sitepingComments)
+            .set({ attachments: value as never })
+            .where(eq(tables.sitepingComments.id, commentId));
+        },
         async countCommentsWithSqlNullAttachments() {
           const [row] = await database.db
             .select({ total: count() })
@@ -326,6 +334,12 @@ const dialects: DialectUnderTest[] = [
           createLibSQLSitepingStore(database.withDriverCallInterceptor(intercept), { ...options, tables }),
         countAnnotations: async () => (await database.db.select().from(tables.sitepingAnnotations)).length,
         countComments: async () => (await database.db.select().from(tables.sitepingComments)).length,
+        async setCommentAttachmentsAsApplication(commentId, value) {
+          await database.db
+            .update(tables.sitepingComments)
+            .set({ attachments: value as never })
+            .where(eq(tables.sitepingComments.id, commentId));
+        },
         async countCommentsWithSqlNullAttachments() {
           const [row] = await database.db
             .select({ total: count() })
@@ -1971,6 +1985,23 @@ for (const dialect of dialects) {
         await store.deleteComment(feedback.id, uploaded.id);
 
         expect(sorted(deletions)).toEqual(sorted(uploaded.attachments?.map((attachment) => attachment.url)));
+      });
+
+      it("deletes a reply whose attachments the host application rewrote into anything but an array of images", async () => {
+        const { storage, deletions } = recordingStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        const feedback = await store.createFeedback(feedbackInput());
+        for (const value of [{}, ["plain"], { a: "b" }, "x", [{ url: 42 }]]) {
+          const comment = await store.addComment(feedback.id, commentInput());
+          await database.setCommentAttachmentsAsApplication(comment.id, value);
+
+          await store.deleteComment(feedback.id, comment.id);
+        }
+        const kept = await store.addComment(feedback.id, commentInput());
+        await database.setCommentAttachmentsAsApplication(kept.id, ["plain"]);
+
+        await store.deleteFeedback(feedback.id);
+        expect(deletions).toEqual([]);
       });
 
       it("discards the uploaded images of a reply that keeps some of its images inline", async () => {

@@ -37,11 +37,11 @@ export function deletedFeedbackColumns<IdColumn extends Column>(
 /**
  * The uploaded image URLs among comments' `attachments`, read back as JSON
  * text — never parsed by the driver, which some PostgreSQL drivers do for
- * `jsonb` and others not — by a dialect expression that yields NULL for
- * inline images (one comment's images are all uploaded or all inline: the
- * store either has a `ScreenshotStorage` or not when it writes them). A value
- * that is not a JSON array of `{ url }` (a row the host application wrote)
- * yields nothing.
+ * `jsonb` and others not — by a dialect expression that yields NULL when
+ * every image is inline. A comment mixing both (a storage that inlines some
+ * images) is read back, and its data URLs are sifted out here, one by one. A
+ * value that is not a JSON array of `{ url }` (a row the host application
+ * wrote) yields nothing.
  *
  * @param attachmentsTexts - One JSON text (or NULL) per comment.
  */

@@ -390,7 +390,7 @@ export const DETAIL_CSS = /* css */ `
   }
 
   /* A reply in flight: Send spins, and keeps the keyboard focus. */
-  .sp-thread-foot [aria-busy="true"]::before {
+  .sp-thread-foot .sp-btn-primary[aria-busy="true"]::before {
     content: "";
     display: inline-block;
     width: 10px;

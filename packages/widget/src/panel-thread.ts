@@ -387,6 +387,8 @@ export function buildThread(
     root.addEventListener("drop", (event) => {
       if (!event.dataTransfer?.types.includes("Files")) return;
       event.preventDefault();
+      // Like a pick or a paste: nothing goes in while the reply is in flight.
+      if (draft.sending) return;
       const dropped = imageFilesOf(event.dataTransfer);
       if (dropped.length === 0) {
         setText((draft.view ?? rendered).error, t("comments.imageError.type"));

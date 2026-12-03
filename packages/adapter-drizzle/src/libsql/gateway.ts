@@ -50,7 +50,7 @@ export function createLibSQLGateway(
   // sifted out in JS.
   const uploadedAttachments = sql<
     string | null
-  >`CASE WHEN NOT EXISTS (SELECT 1 FROM json_each(${attachmentsArray}) WHERE json_extract(value, '$.url') NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE ${sitepingComments.attachments} END`;
+  >`CASE WHEN NOT EXISTS (SELECT 1 FROM json_each(${attachmentsArray}) WHERE CASE WHEN type = 'object' THEN json_extract(value, '$.url') END NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN NULL ELSE ${sitepingComments.attachments} END`;
   /** Read the uploaded images of the comments matching `where`, as the first statement of a delete batch. */
   const selectUploadedAttachments = (where: SQL) =>
     db
