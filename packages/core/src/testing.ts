@@ -1349,6 +1349,8 @@ export function testCommentAttachmentStorage(
     expect(shared.deletions).toEqual([]);
 
     const f2 = await store.createFeedback(createInput({ projectName: "p2" }));
+    const plain = await store.addComment(fb.id, reply());
+    expect(urlsOf(plain)).toEqual([]);
     const up2 = await store.addComment(fb.id, reply([{ dataUrl: JPEG }], "team"));
     const inl = await inline.addComment(fb.id, reply([{ dataUrl: TINY_PNG }]));
     const p2c = await store.addComment(f2.id, reply([{ dataUrl: JPEG }]));
@@ -1360,7 +1362,7 @@ export function testCommentAttachmentStorage(
     expect(deletions.sort()).toEqual(urlsOf(first.comment).sort());
     deletions.length = 0;
     await store.deleteFeedback(fb.id);
-    expect(deletions.sort()).toEqual([fb.screenshotUrl, ...urlsOf(up2)].filter((u): u is string => Boolean(u)).sort());
+    expect(deletions.sort()).toEqual([fb.screenshotUrl as string, ...urlsOf(up2)].sort());
     deletions.length = 0;
     await store.deleteAllFeedbacks("p2");
     expect(deletions).toEqual(urlsOf(p2c));

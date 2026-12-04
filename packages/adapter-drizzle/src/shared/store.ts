@@ -466,7 +466,7 @@ export class DrizzleSitepingStore implements DrizzleStore {
     );
     if (replayed) return { comment: toCommentRecord(replayed), created: false };
     await persistMutation("addComment", identifiers, () => this.assertCommentFits(feedbackId, data));
-    throw commentLimitError(images.length > 0 && data.authorRole === "client" ? "attachedComments" : "comments");
+    throw commentLimitError(images.length > 0 ? "attachedComments" : "comments");
   }
 
   async deleteComment(submittedFeedbackId: string, submittedCommentId: string): Promise<void> {
@@ -484,7 +484,7 @@ export class DrizzleSitepingStore implements DrizzleStore {
     if (data.authorRole !== "client") return;
     const counts = await this.gateway.countClientComments(feedbackId);
     if (counts.comments >= COMMENT_CAPS.comments) throw commentLimitError();
-    if ((data.attachments?.length ?? 0) > 0 && counts.attachedComments >= COMMENT_CAPS.attachedComments) {
+    if (data.attachments?.length && counts.attachedComments >= COMMENT_CAPS.attachedComments) {
       throw commentLimitError("attachedComments");
     }
   }

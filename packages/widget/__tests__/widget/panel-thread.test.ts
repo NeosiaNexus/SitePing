@@ -520,5 +520,14 @@ describe("buildThread — images", () => {
     await flush();
     for (let i = 0; i < 4; i++) m.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
     expect(document.activeElement).toBe(m.attach());
+    Object.defineProperty(picker, "files", { value: null, configurable: true });
+    picker.dispatchEvent(new Event("change"));
+    m.input()!.dispatchEvent(new Event("paste"));
+    const capped = mount(
+      makeFeedback(Array.from({ length: 10 }, (_, i) => makeComment({ id: `f-${i}`, attachments: [{ url: PNG }] }))),
+      { canAttach: true, draft: { text: "", images: [PNG] }, codec: codec as never },
+    );
+    capped.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    expect(document.activeElement).toBe(capped.input());
   });
 });

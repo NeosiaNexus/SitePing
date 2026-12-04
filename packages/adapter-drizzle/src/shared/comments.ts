@@ -39,7 +39,7 @@ export function sharedAttachmentGateway(
         .select({ comments: count(), attachedComments: count(comments.attachments) })
         .from(comments)
         .where(clientCommentsOfThread(comments, feedbackId));
-      return { comments: counts?.comments ?? 0, attachedComments: counts?.attachedComments ?? 0 };
+      return { comments: Number(counts?.comments), attachedComments: Number(counts?.attachedComments) };
     },
     async deleteComment(feedbackId, commentId, { collectScreenshotUrls }) {
       const [deleted] = await q
@@ -62,7 +62,7 @@ export function sharedAttachmentGateway(
           .from(dialect.fromAttachments)
           .where(inArray(dialect.attachmentUrl, urls)),
       ]);
-      return new Set([...fbRows, ...cmRows].flatMap((row) => (row.url === null ? [] : [row.url])));
+      return new Set([...fbRows, ...cmRows].map((row) => row.url as string));
     },
   };
 }
@@ -78,7 +78,7 @@ export function guardedCommentInsert(
   const conditions = [exists];
   if (comment.authorRole === "client") {
     conditions.push(sql`(SELECT COUNT(*) FROM ${comments} WHERE ${clientComments}) < ${caps.comments}`);
-    if ((comment.attachments?.length ?? 0) > 0) {
+    if (comment.attachments?.length) {
       conditions.push(
         sql`(SELECT COUNT(*) FROM ${comments} WHERE ${clientComments} AND ${comments.attachments} IS NOT NULL) < ${caps.attachedComments}`,
       );

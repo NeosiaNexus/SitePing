@@ -1784,7 +1784,10 @@ for (const dialect of dialects) {
           async (s, run) => {
             if (!raced && isCommentWrite(s)) {
               raced = true;
-              await writer.addComment(fbCap.id, pictured());
+              const filler = await writer.addComment(fbCap.id, pictured());
+              const res = await run();
+              await writer.deleteComment(fbCap.id, filler.id);
+              return res;
             }
             return run();
           },
@@ -1795,6 +1798,29 @@ for (const dialect of dialects) {
           `https://cdn.example.com/${fbCap.id}-2.jpg`,
           `https://cdn.example.com/${fbCap.id}.jpg`,
         ]);
+        await expect(
+          database.createStore({ screenshotStorage: cap.storage, logger }).deleteFeedback("missing"),
+        ).rejects.toSatisfy(isStoreNotFound);
+
+        const fbPlainCap = await writer.createFeedback(feedbackInput());
+        for (let i = 0; i < 99; i++) await writer.addComment(fbPlainCap.id, commentInput({ authorRole: "client" }));
+        let racedPlain = false;
+        const plainCapStore = database.createStoreWithDriverInterceptor(
+          async (s, run) => {
+            if (!racedPlain && isCommentWrite(s)) {
+              racedPlain = true;
+              const filler = await writer.addComment(fbPlainCap.id, commentInput({ authorRole: "client" }));
+              const res = await run();
+              await writer.deleteComment(fbPlainCap.id, filler.id);
+              return res;
+            }
+            return run();
+          },
+          { logger },
+        );
+        await expect(plainCapStore.addComment(fbPlainCap.id, commentInput({ authorRole: "client" }))).rejects.toSatisfy(
+          isStoreLimit,
+        );
 
         const fail = recordingStorage();
         const fbFail = await writer.createFeedback(feedbackInput());

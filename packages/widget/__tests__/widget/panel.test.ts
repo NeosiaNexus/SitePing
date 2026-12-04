@@ -5129,9 +5129,13 @@ describe("Panel", () => {
       await panel.open();
       shadow.querySelector<HTMLElement>('[data-feedback-id="fb-img"]')!.click();
       expect(shadow.querySelector(".sp-thread-attach")).not.toBeNull();
-      const draft = (panel as unknown as { threadDrafts: Map<string, { images?: string[] }> }).threadDrafts.get(
-        "fb-img",
-      )!;
+      const draft = (
+        panel as unknown as { threadDrafts: Map<string, { images?: string[]; encoding?: number }> }
+      ).threadDrafts.get("fb-img")!;
+      expect((panel as unknown as { hasDraft(): boolean }).hasDraft()).toBe(false);
+      draft.encoding = 1;
+      expect((panel as unknown as { hasDraft(): boolean }).hasDraft()).toBe(true);
+      draft.encoding = 0;
       draft.images = ["data:image/png;base64,AAAA"];
       expect((panel as unknown as { hasDraft(): boolean }).hasDraft()).toBe(true);
       const field = shadow.querySelector<HTMLTextAreaElement>(".sp-thread-input")!;

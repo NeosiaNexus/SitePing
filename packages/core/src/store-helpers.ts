@@ -365,7 +365,7 @@ export function createCollectionStore(
       if (
         images.length > 0 &&
         data.authorRole === "client" &&
-        thread.filter((c) => c.authorRole === "client" && (c.attachments?.length ?? 0) > 0).length >=
+        thread.filter((c) => c.authorRole === "client" && Boolean(c.attachments?.length)).length >=
           MAX_ATTACHED_COMMENTS_PER_FEEDBACK
       ) {
         throw commentLimitError("attachedComments");
