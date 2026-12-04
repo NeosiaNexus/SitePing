@@ -255,7 +255,12 @@ describe("SitepingComment model", () => {
       "authorRole",
       "clientId",
       "createdAt",
+      "attachments",
     ]);
+  });
+
+  it("keeps attachments as a nullable JSON column without a default", () => {
+    expect(fields.attachments).toEqual({ type: "Json", optional: true });
   });
 
   it("feedback is a many-to-1 relation to SitepingFeedback with Cascade delete", () => {

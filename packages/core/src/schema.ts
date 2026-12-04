@@ -206,6 +206,7 @@ const _SITEPING_MODELS = {
       authorRole: { type: "String", default: '"client"' },
       clientId: { type: "String", isUnique: true, maxLength: CLIENT_ID_MAX_LENGTH },
       createdAt: { type: "DateTime", default: "now()" },
+      attachments: { type: "Json", optional: true },
     },
     // A thread is read oldest first, one feedback at a time.
     indexes: [{ fields: ["feedbackId", "createdAt"] }],

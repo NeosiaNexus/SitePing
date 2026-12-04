@@ -114,6 +114,7 @@ La limitation de débit n'est pas gérée ici : appliquez-la dans votre framewor
 | `access` | `SitepingAccessControl` | — | Votre propre authentification à la place des quatre options ci-dessus — voir [accès personnalisé](#accès-personnalisé) |
 | `allowedOrigins` | `string[]` | — | Liste blanche CORS en correspondance exacte. **Aucun joker** — `["*"]` ne correspond à rien ; non défini signifie aucun en-tête CORS du tout. Les origines listées peuvent envoyer `Content-Type`, `Authorization` et tout en-tête personnalisé demandé par leur préflight (par exemple via l'option `headers` du widget) |
 | `maxBodyBytes` | `number` | 4 Mio | Taille maximale d'un corps de requête, en octets — deux fois le plus gros envoi que la validation accepte. Au-delà, la réponse est un `413`, avant toute lecture du JSON |
+| `commentAttachments` | `boolean` | `true` | Si les réponses peuvent porter des [images](/fr/docs/comments#images-dans-les-réponses), quand le store les garde. `false` cesse de les annoncer et répond `501` à une réponse avec images |
 | `webhooks` | `WebhookConfig \| WebhookConfig[]` | — | Déclenchés à chaque nouveau feedback, et aux [événements](#événements) que chacun choisit — voir [webhooks](#webhooks) |
 | `waitUntil` | `(promise) => void` | — | Garde les envois de webhooks en vie après la réponse sur les runtimes serverless et edge — voir [webhooks](#webhooks) |
 | `beforeCreate` | `(input, context) => input` | — | Réécrire un envoi avant son enregistrement — voir [points d'extension](#points-dextension) |
@@ -602,7 +603,7 @@ Le protocole est livré avec `@siteping/server` sous forme de document OpenAPI 3
 import spec from "@siteping/server/openapi.json" with { type: "json" };
 ```
 
-Chaque réponse de liste porte `protocol`, la version du protocole que parle le serveur (`SITEPING_PROTOCOL_VERSION`, exporté par `@siteping/server` : `1`). Elle augmente à chaque ajout sur lequel un client peut s'appuyer : un client vérifie `protocol >= N` avant d'utiliser ce que la version N a ajouté, au lieu de sonder les champs. Les serveurs qui la précèdent n'en envoient pas : lisez-le comme `0`.
+Chaque réponse de liste porte `protocol`, la version du protocole que parle le serveur (`SITEPING_PROTOCOL_VERSION`, exporté par `@siteping/server` : `2`). Elle augmente à chaque ajout sur lequel un client peut s'appuyer : un client vérifie `protocol >= N` avant d'utiliser ce que la version N a ajouté, au lieu de sonder les champs. Les serveurs qui la précèdent n'en envoient pas : lisez-le comme `0`.
 
 Chaque réponse nomme aussi cette version dans un en-tête `X-Siteping-Protocol`, erreurs et préflights compris, et l'expose aux origines de `allowedOrigins` (`Access-Control-Expose-Headers`). Il atteint un client qui ne peut pas lister : un widget sans l'`apiKey` reçoit son `401` sur `GET` avec l'en-tête, et `OPTIONS` ne demande aucun identifiant. Un serveur ignore ce qu'il ne connaît pas (voir plus bas) : un client 1.x lit donc l'en-tête avant de s'appuyer sur un filtre ou un champ qu'une version ultérieure a ajouté, plutôt que d'en envoyer un qu'un serveur plus ancien écarterait sans rien dire. Un serveur sans l'en-tête le précède : rabattez-vous alors sur le `protocol` d'une liste.
 

@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { MemoryStore } from "@siteping/adapter-memory";
 import {
+  COMMENT_ATTACHMENT_MAX_LENGTH,
   type CommentResponse,
   type FeedbackResponse,
   type FeedbackResponseList,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENT_ATTACHMENTS,
   MAX_COMMENTS_PER_FEEDBACK,
   type SitepingStore,
   StoreValueTooLongError,
@@ -17,6 +20,7 @@ import {
   type SitepingHandler,
   type SitepingLogger,
 } from "../src/index.js";
+import { buildDeliveryPayload } from "../src/webhooks.js";
 import { validPayloadNoAnnotations } from "./fixtures.js";
 
 const ENDPOINT = "http://localhost/api/siteping";
@@ -122,7 +126,7 @@ describe("comments — POST", () => {
       permissions: { canDelete: false },
     });
     const listed = await list(handler);
-    expect(listed.capabilities).toEqual({ comments: true, deleteComments: true });
+    expect(listed.capabilities).toEqual({ comments: true, deleteComments: true, commentAttachments: true });
     expect(listed.feedbacks[0]?.comments?.map((c) => c.id)).toEqual([first.id, second.id]);
     expect(listed.feedbacks[0]?.comments?.[0]).not.toHaveProperty("clientId");
   });
@@ -470,7 +474,7 @@ describe("comments — a store without them", () => {
     );
 
     expect(feedback.comments).toEqual([]);
-    expect(listed.capabilities).toEqual({ comments: false, deleteComments: false });
+    expect(listed.capabilities).toEqual({ comments: false, deleteComments: false, commentAttachments: false });
     expect(listed.feedbacks[0]?.comments).toEqual([]);
     expect(((await patched.json()) as FeedbackResponse).comments).toEqual([]);
     expect(posted.status).toBe(501);
@@ -493,7 +497,7 @@ describe("comments — a store that cannot delete them", () => {
       request("DELETE", { projectName: PROJECT, feedbackId: feedback.id, commentId: reply.id }),
     );
 
-    expect(listed.capabilities).toEqual({ comments: true, deleteComments: false });
+    expect(listed.capabilities).toEqual({ comments: true, deleteComments: false, commentAttachments: true });
     expect(deleted.status).toBe(501);
   });
 });
@@ -699,5 +703,140 @@ describe("comments — the docs' team policy", () => {
     const tests = readFileSync(fileURLToPath(import.meta.url), "utf8");
 
     expect(span(docs)).toBe(span(tests));
+  });
+});
+
+describe("comment attachments — HTTP & webhooks", () => {
+  const PNG =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+  it("stores, serves, strips extra keys, omits empty/null, and enforces 501 / beforeComment", async () => {
+    const store = new MemoryStore();
+    const handler = createSitepingHandler({ store });
+    const fb = await createFeedback(handler);
+
+    const created = await postComment(
+      handler,
+      commentBody(fb.id, { attachments: [{ dataUrl: PNG }, { dataUrl: PNG }] }),
+    );
+    expect(created.attachments).toEqual([{ url: PNG }, { url: PNG }]);
+    expect(await postComment(handler, commentBody(fb.id))).not.toHaveProperty("attachments");
+    expect(await postComment(handler, commentBody(fb.id, { attachments: [] }))).not.toHaveProperty("attachments");
+
+    const stored = (await store.findByClientId(validPayloadNoAnnotations.clientId))?.comments ?? [];
+    Object.assign(stored[0]!.attachments![0]!, { internal: "s3://bucket/key" });
+    Object.assign(stored[1]!, { attachments: null });
+    const listed = await list(handler);
+    expect(listed.capabilities?.commentAttachments).toBe(true);
+    expect(listed.feedbacks[0]?.comments?.[0]?.attachments).toEqual([{ url: PNG }, { url: PNG }]);
+    expect(listed.feedbacks[0]?.comments?.[1]).not.toHaveProperty("attachments");
+
+    for (const [h, expectAddCalls] of [
+      [
+        createSitepingHandler({
+          store: Object.assign(new MemoryStore(), { commentAttachments: undefined }) as SitepingStore,
+        }),
+        true,
+      ],
+      [createSitepingHandler({ store: new MemoryStore(), commentAttachments: false }), false],
+    ] as const) {
+      const f = await createFeedback(h);
+      expect((await h.POST(request("POST", commentBody(f.id, { attachments: [{ dataUrl: PNG }] })))).status).toBe(501);
+      if (expectAddCalls) expect((await h.POST(request("POST", commentBody(f.id)))).status).toBe(201);
+      expect((await list(h)).capabilities?.commentAttachments).toBe(false);
+    }
+
+    const stripped = createSitepingHandler({
+      store: new MemoryStore(),
+      beforeComment: ({ attachments: _, ...i }) => i,
+    });
+    const fb3 = await createFeedback(stripped);
+    expect(await postComment(stripped, commentBody(fb3.id, { attachments: [{ dataUrl: PNG }] }))).not.toHaveProperty(
+      "attachments",
+    );
+  });
+
+  it.each([
+    ["more than the cap", Array.from({ length: MAX_COMMENT_ATTACHMENTS + 1 }, () => ({ dataUrl: PNG }))],
+    ["an SVG", [{ dataUrl: "data:image/svg+xml;base64,PHN2Zz4=" }]],
+    ["a remote URL", [{ dataUrl: "https://example.com/a.png" }]],
+    ["non-base64 body", [{ dataUrl: "data:image/png;base64,<script>" }]],
+    ["image over cap", [{ dataUrl: `data:image/png;base64,${"A".repeat(COMMENT_ATTACHMENT_MAX_LENGTH)}` }]],
+    [
+      "total over cap",
+      Array.from({ length: 2 }, () => ({ dataUrl: `data:image/png;base64,${"A".repeat(1_100_000)}` })),
+    ],
+  ])("refuses %s with 400 and stores nothing", async (_label, attachments) => {
+    const store = new MemoryStore();
+    const handler = createSitepingHandler({ store, maxBodyBytes: 8 * 1024 * 1024 });
+    const fb = await createFeedback(handler);
+    expect((await handler.POST(request("POST", commentBody(fb.id, { attachments })))).status).toBe(400);
+    expect((await store.findByClientId(validPayloadNoAnnotations.clientId))?.comments).toEqual([]);
+  });
+
+  it("answers the right 409 for attached vs thread cap, and formats Slack/Discord/generic webhooks", async () => {
+    const store = new MemoryStore();
+    const handler = createSitepingHandler({ store });
+    const attachedFull = await createFeedback(handler, {}, "fb-att-cap");
+    for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK; i++) {
+      await postComment(handler, commentBody(attachedFull.id, { attachments: [{ dataUrl: PNG }] }));
+    }
+    const imgRefused = await handler.POST(
+      request("POST", commentBody(attachedFull.id, { attachments: [{ dataUrl: PNG }] })),
+    );
+    expect(imgRefused.status).toBe(409);
+    expect(await imgRefused.json()).toEqual({ error: expect.stringContaining("with attachments") });
+    await postComment(handler, commentBody(attachedFull.id));
+
+    const threadFull = await createFeedback(handler, {}, "fb-thread-cap");
+    for (let i = 0; i < MAX_COMMENTS_PER_FEEDBACK; i++) {
+      await store.addComment(threadFull.id, {
+        body: "x",
+        authorName: "B",
+        authorEmail: "b@example.com",
+        authorRole: "client",
+        clientId: `f-${i}`,
+      });
+    }
+    const fullRefused = await handler.POST(
+      request("POST", commentBody(threadFull.id, { attachments: [{ dataUrl: PNG }] })),
+    );
+    expect(fullRefused.status).toBe(409);
+    expect(await fullRefused.json()).toEqual({ error: expect.not.stringContaining("with attachments") });
+
+    const comment = {
+      id: "c-1",
+      feedbackId: "fb-1",
+      projectName: PROJECT,
+      body: "See attached",
+      authorName: "Bob",
+      authorEmail: "bob@example.com",
+      authorRole: "client" as const,
+      clientId: "c-client",
+      createdAt: new Date("2026-05-14T10:00:00Z"),
+      attachments: [{ url: PNG }, { url: PNG }],
+    };
+    const slack = JSON.stringify(buildDeliveryPayload("slack", { event: "comment.created", comment }));
+    const discord = JSON.stringify(buildDeliveryPayload("discord", { event: "comment.created", comment }));
+    expect(slack).toContain("2 images attached");
+    expect(discord).toContain("2 images attached");
+    expect(slack).not.toContain("base64");
+    expect(discord).not.toContain("base64");
+    expect(buildDeliveryPayload("generic", { event: "comment.created", comment })).toMatchObject({
+      attachments: [{ url: PNG }, { url: PNG }],
+    });
+    expect(
+      JSON.stringify(
+        buildDeliveryPayload("slack", {
+          event: "comment.created",
+          comment: { ...comment, attachments: [{ url: PNG }] },
+        }),
+      ),
+    ).toContain("1 image attached");
+    expect(
+      JSON.stringify(
+        buildDeliveryPayload("slack", { event: "comment.created", comment: { ...comment, attachments: null } }),
+      ),
+    ).not.toContain("Attachments");
   });
 });

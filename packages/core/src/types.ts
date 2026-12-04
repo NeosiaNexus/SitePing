@@ -876,6 +876,19 @@ export const COMMENT_BODY_MAX_LENGTH = 5000;
  */
 export const MAX_COMMENTS_PER_FEEDBACK = 100;
 
+export const MAX_COMMENT_ATTACHMENTS = 4;
+export const COMMENT_ATTACHMENT_MAX_LENGTH = 1_500_000;
+export const COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH = 2_000_000;
+export const MAX_ATTACHED_COMMENTS_PER_FEEDBACK = 10;
+
+export interface CommentAttachment {
+  url: string;
+}
+
+export interface CommentAttachmentInput {
+  dataUrl: string;
+}
+
 /** A persisted comment returned by the store. */
 export interface CommentRecord {
   id: string;
@@ -892,6 +905,7 @@ export interface CommentRecord {
   /** Client-generated id — `addComment` is idempotent on it, so a retried post never duplicates a reply. */
   clientId: string;
   createdAt: Date;
+  attachments?: CommentAttachment[] | null | undefined;
 }
 
 /** Input of `SitepingStore.addComment`. */
@@ -901,6 +915,7 @@ export interface CommentCreateInput {
   authorEmail: string;
   authorRole: CommentAuthorRole;
   clientId: string;
+  attachments?: CommentAttachmentInput[] | undefined;
 }
 
 /**
@@ -972,10 +987,23 @@ export class StorePersistenceError extends Error {
  */
 export class StoreLimitError extends Error {
   readonly code = "STORE_LIMIT" as const;
-  constructor(message = "Store limit reached", options?: ErrorOptions) {
+  readonly limit: StoreLimit;
+  constructor(message = "Store limit reached", options?: ErrorOptions & { limit?: StoreLimit | undefined }) {
     super(message, options);
     this.name = "StoreLimitError";
+    this.limit = options?.limit ?? "comments";
   }
+}
+
+export type StoreLimit = "comments" | "attachedComments";
+
+export function commentLimitError(limit: StoreLimit = "comments"): StoreLimitError {
+  return limit === "attachedComments"
+    ? new StoreLimitError(
+        `A thread holds at most ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK} client comments with attachments`,
+        { limit },
+      )
+    : new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
 }
 
 /**
@@ -1212,6 +1240,7 @@ export interface SitepingStore {
    * persisted.
    */
   deleteComment?(feedbackId: string, commentId: string): Promise<void>;
+  readonly commentAttachments?: boolean | undefined;
 }
 
 /** Payload sent from the widget to the server when submitting feedback. */
@@ -1452,7 +1481,8 @@ export type AnnotationResponse = Prettify<Serialized<AnnotationRecord>>;
  * `authorEmail` is redacted on the same terms as the feedback's.
  */
 export type CommentResponse = Prettify<
-  Serialized<Omit<CommentRecord, "clientId">> & {
+  Serialized<Omit<CommentRecord, "clientId" | "attachments">> & {
+    attachments?: CommentAttachment[] | undefined;
     /**
      * What the requester may do with this comment — always sent by
      * `@siteping/server`. Absent from servers that predate it, and in store
@@ -1473,7 +1503,7 @@ export type CommentResponse = Prettify<
  * server that predates it sends none: read that as 0. The OpenAPI document
  * shipped as `@siteping/server/openapi.json` describes this version.
  */
-export const SITEPING_PROTOCOL_VERSION = 1;
+export const SITEPING_PROTOCOL_VERSION = 2;
 
 /** What the store behind an endpoint supports — advertised on every list response. */
 export interface SitepingCapabilities {
@@ -1485,6 +1515,7 @@ export interface SitepingCapabilities {
    * leaves it out.
    */
   deleteComments?: boolean | undefined;
+  commentAttachments?: boolean | undefined;
 }
 
 /** Paginated `FeedbackResponse` shape returned by the API. */

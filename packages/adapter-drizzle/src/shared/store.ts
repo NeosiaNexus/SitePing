@@ -5,6 +5,7 @@ import {
   type CommentCreateOutcome,
   type CommentRecord,
   clampPagination,
+  commentLimitError,
   type FeedbackCreateInput,
   type FeedbackCreateOutcome,
   type FeedbackPage,
@@ -12,22 +13,24 @@ import {
   type FeedbackRecord,
   type FeedbackUpdateInput,
   isStoreDuplicate,
+  isStoreLimit,
   isStoreNotFound,
   isStorePersistence,
   isUnreachableOffset,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
   MAX_COMMENTS_PER_FEEDBACK,
   SCREENSHOT_DELETE_CONCURRENCY,
   type ScreenshotStorage,
   type SitepingStore,
   type SitepingWarnLogger,
   StoreDuplicateError,
-  StoreLimitError,
   StoreNotFoundError,
   StorePersistenceError,
   screenshotMimeType,
   settleWithConcurrencyLimit,
   toStorableText,
   toStorableValue,
+  uploadCommentAttachments,
   warnSafely,
 } from "@siteping/core";
 import { PROJECT_DELETE_CHUNK_SIZE } from "../constants/deletes.js";
@@ -40,6 +43,7 @@ import { INLINE_SCREENSHOT_URL_PREFIX, SCREENSHOT_REFERENCE_LOOKUP_BATCH_SIZE } 
 import { withDriverErrors } from "./errors.js";
 import type {
   AnnotationRow,
+  CommentCounts,
   CommentRow,
   DeleteFeedbacksOptions,
   FeedbackFilter,
@@ -93,12 +97,17 @@ const silentLogger: DrizzleStoreLogger = {
   warn() {},
 };
 
+const COMMENT_CAPS: CommentCounts = {
+  comments: MAX_COMMENTS_PER_FEEDBACK,
+  attachedComments: MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+};
+
 /** Clock of stores created without one. */
 const systemClock = (): Date => new Date();
 
 /** Whether a store error already carries its contract meaning and must propagate untouched. */
 function isStoreContractError(error: unknown): boolean {
-  return isStoreNotFound(error) || isStoreDuplicate(error) || isStorePersistence(error);
+  return isStoreNotFound(error) || isStoreDuplicate(error) || isStoreLimit(error) || isStorePersistence(error);
 }
 
 /**
@@ -150,6 +159,12 @@ function groupByFeedback<Row extends { feedbackId: string }>(rows: readonly Row[
   return byFeedback;
 }
 
+function toCommentRecord(row: CommentRow): CommentRecord {
+  if (row.attachments != null) return row;
+  const { attachments: _, ...record } = row;
+  return record;
+}
+
 /** Whether a stored `screenshotUrl` points at an object the storage owns (inline data URLs were never uploaded). */
 function isUploadedScreenshotUrl(url: string | null | undefined): url is string {
   return typeof url === "string" && url.length > 0 && !url.startsWith(INLINE_SCREENSHOT_URL_PREFIX);
@@ -163,6 +178,7 @@ function isUploadedScreenshotUrl(url: string | null | undefined): url is string 
  * @internal
  */
 export class DrizzleSitepingStore implements DrizzleStore {
+  readonly commentAttachments = true;
   private readonly gateway: SitepingSqlGateway;
   private readonly screenshotStorage: ScreenshotStorage | undefined;
   private readonly logger: DrizzleStoreLogger;
@@ -314,7 +330,7 @@ export class DrizzleSitepingStore implements DrizzleStore {
       this.gateway.deleteById(id, this.deleteOptions()),
     );
     if (!deleted) throw new StoreNotFoundError();
-    await this.discardScreenshots(deleted.screenshotUrls);
+    await this.discardScreenshots([...deleted.screenshotUrls, ...deleted.attachmentUrls]);
   }
 
   /**
@@ -350,7 +366,7 @@ export class DrizzleSitepingStore implements DrizzleStore {
       );
       if (deleted.deletedCount > 0) {
         remainingAfterEmptyChunk = Number.POSITIVE_INFINITY;
-        await this.discardScreenshots(deleted.screenshotUrls);
+        await this.discardScreenshots([...deleted.screenshotUrls, ...deleted.attachmentUrls]);
         continue;
       }
       // A short or even empty chunk does not mean the project is empty: on
@@ -400,20 +416,40 @@ export class DrizzleSitepingStore implements DrizzleStore {
   async addCommentIfAbsent(submittedFeedbackId: string, submitted: CommentCreateInput): Promise<CommentCreateOutcome> {
     const feedbackId = toStorableText(submittedFeedbackId);
     const data = toStorableValue(submitted);
-    const comment = buildCommentRecord(data, { id: crypto.randomUUID(), feedbackId, now: this.now() });
     const identifiers = { feedbackId, clientId: data.clientId };
+    const images = data.attachments ?? [];
+    if (images.length > 0) {
+      const replayed = await persistMutation("addComment", identifiers, async () => {
+        const stored = await this.gateway.findCommentByClientId(data.clientId);
+        if (stored) return toCommentRecord(stored);
+        await this.assertCommentFits(feedbackId, data);
+        return null;
+      });
+      if (replayed) return { comment: replayed, created: false };
+    }
+
+    const attachments = await uploadCommentAttachments(images, {
+      feedbackId,
+      storage: this.screenshotStorage,
+      onInline: () => this.warnInlineScreenshots(),
+      onCleanup: (urls) => this.discardScreenshots(urls, identifiers),
+      errorMessage: `${DRIZZLE_STORE_MESSAGE_PREFIX}.addComment failed (feedbackId=${feedbackId} clientId=${data.clientId}): screenshotStorage.upload failed for an attached image`,
+    });
+    const discard = () =>
+      attachments
+        ? this.discardScreenshots(
+            attachments.map((a) => a.url),
+            identifiers,
+          )
+        : Promise.resolve();
+    const comment = buildCommentRecord(data, { id: crypto.randomUUID(), feedbackId, now: this.now(), attachments });
     let inserted: boolean;
     try {
       inserted = await persistMutation("addComment", identifiers, () =>
-        this.gateway.insertComment(comment, MAX_COMMENTS_PER_FEEDBACK),
+        this.gateway.insertComment(comment, COMMENT_CAPS),
       );
     } catch (error) {
-      // PostgreSQL checks that the feedback exists on the statement's snapshot, and
-      // its foreign key after it: a feedback deleted in between fails the insert
-      // on the foreign key instead of skipping it. When the feedback is gone, that
-      // is a missing feedback; when the lookup fails too, the insert's own failure
-      // stands. Any other failure stands at once: on an unreachable database, a
-      // lookup would only wait for a second driver timeout.
+      await discard();
       if (!isForeignKeyViolation(error)) throw error;
       const feedbackGone = await this.gateway.findProjectName(feedbackId).then(
         (projectName) => projectName === null,
@@ -422,27 +458,35 @@ export class DrizzleSitepingStore implements DrizzleStore {
       if (feedbackGone) throw new StoreNotFoundError();
       throw error;
     }
-    if (inserted) return { comment, created: true };
+    if (inserted) return { comment: toCommentRecord(comment), created: true };
 
-    // Nothing written: a replay of the clientId, a missing feedback, or a full thread.
+    await discard();
     const replayed = await persistMutation("addComment", identifiers, () =>
       this.gateway.findCommentByClientId(data.clientId),
     );
-    if (replayed) return { comment: replayed, created: false };
-    const projectName = await persistMutation("addComment", identifiers, () =>
-      this.gateway.findProjectName(feedbackId),
-    );
-    if (projectName === null) throw new StoreNotFoundError();
-    throw new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
+    if (replayed) return { comment: toCommentRecord(replayed), created: false };
+    await persistMutation("addComment", identifiers, () => this.assertCommentFits(feedbackId, data));
+    throw commentLimitError(images.length > 0 ? "attachedComments" : "comments");
   }
 
   async deleteComment(submittedFeedbackId: string, submittedCommentId: string): Promise<void> {
     const feedbackId = toStorableText(submittedFeedbackId);
     const commentId = toStorableText(submittedCommentId);
     const deleted = await persistMutation("deleteComment", { feedbackId, commentId }, () =>
-      this.gateway.deleteComment(feedbackId, commentId),
+      this.gateway.deleteComment(feedbackId, commentId, this.deleteOptions()),
     );
     if (!deleted) throw new StoreNotFoundError();
+    await this.discardScreenshots(deleted.attachmentUrls, { feedbackId, commentId });
+  }
+
+  private async assertCommentFits(feedbackId: string, data: CommentCreateInput): Promise<void> {
+    if ((await this.gateway.findProjectName(feedbackId)) === null) throw new StoreNotFoundError();
+    if (data.authorRole !== "client") return;
+    const counts = await this.gateway.countClientComments(feedbackId);
+    if (counts.comments >= COMMENT_CAPS.comments) throw commentLimitError();
+    if (data.attachments?.length && counts.attachedComments >= COMMENT_CAPS.attachedComments) {
+      throw commentLimitError("attachedComments");
+    }
   }
 
   /**
@@ -464,13 +508,13 @@ export class DrizzleSitepingStore implements DrizzleStore {
   /** Read the annotations and threads of `feedbackIds`, then hand out each feedback's. */
   private async readRelations(
     feedbackIds: readonly string[],
-  ): Promise<(feedbackId: string) => { annotations: AnnotationRow[]; comments: CommentRow[] }> {
+  ): Promise<(feedbackId: string) => { annotations: AnnotationRow[]; comments: CommentRecord[] }> {
     const [annotations, comments] = await Promise.all([
       this.gateway.findAnnotations(feedbackIds),
       this.gateway.findComments(feedbackIds),
     ]);
     const annotationsOf = groupByFeedback(annotations);
-    const commentsOf = groupByFeedback(comments);
+    const commentsOf = groupByFeedback(comments.map(toCommentRecord));
     return (feedbackId) => ({
       annotations: annotationsOf.get(feedbackId) ?? [],
       comments: commentsOf.get(feedbackId) ?? [],
@@ -509,15 +553,18 @@ export class DrizzleSitepingStore implements DrizzleStore {
         return null;
       }
     }
-    if (!this.inlineScreenshotWarned) {
-      this.inlineScreenshotWarned = true;
-      warnSafely(
-        this.logger,
-        "[siteping] DrizzleStore: no screenshotStorage configured — screenshots are stored inline as base64. Configure a ScreenshotStorage for production.",
-        {},
-      );
-    }
+    this.warnInlineScreenshots();
     return dataUrl;
+  }
+
+  private warnInlineScreenshots(): void {
+    if (this.inlineScreenshotWarned) return;
+    this.inlineScreenshotWarned = true;
+    warnSafely(
+      this.logger,
+      "[siteping] DrizzleStore: no screenshotStorage configured — screenshots are stored inline as base64. Configure a ScreenshotStorage for production.",
+      {},
+    );
   }
 
   /**

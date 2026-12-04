@@ -53,7 +53,7 @@ function mount(feedback: FeedbackResponse, options: Partial<ThreadOptions> = {})
     root,
     post,
     input: () => root?.querySelector("textarea") ?? null,
-    send: () => root?.querySelector<HTMLButtonElement>(".sp-thread-foot button") ?? null,
+    send: () => root?.querySelector<HTMLButtonElement>(".sp-thread-foot .sp-btn-primary") ?? null,
     error: () => root?.querySelector<HTMLElement>('[role="alert"]') ?? null,
     replies: () => [...(root?.querySelectorAll(".sp-comment") ?? [])],
   };
@@ -157,7 +157,7 @@ describe("buildThread", () => {
     send()!.click();
     await flush();
 
-    expect(post).toHaveBeenCalledWith("Done", expect.any(String));
+    expect(post).toHaveBeenCalledWith("Done", expect.any(String), []);
     expect(replies().map((r) => r.textContent)).toEqual([expect.stringContaining("Done")]);
     expect(input()!.value).toBe("");
     expect(error()!.textContent).toBe("");
@@ -232,7 +232,7 @@ describe("buildThread", () => {
 
     send()!.click();
     await flush();
-    const [[, first], [, resent]] = post.mock.calls as [[string, string], [string, string]];
+    const [[, first], [, resent]] = post.mock.calls as unknown as [[string, string], [string, string]];
     expect(resent).toBe(first);
     expect(error()!.textContent).toBe("");
     expect(replies()).toHaveLength(1);
@@ -259,7 +259,7 @@ describe("buildThread", () => {
     send()!.click();
     await flush();
 
-    const [[, first], [body, second]] = post.mock.calls as [[string, string], [string, string]];
+    const [[, first], [body, second]] = post.mock.calls as unknown as [[string, string], [string, string]];
     expect(body).toBe("24px");
     expect(second).not.toBe(first);
   });
@@ -273,7 +273,7 @@ describe("buildThread", () => {
     input()!.value = "Second";
     send()!.click();
     await flush();
-    const [[, first], [, second]] = post.mock.calls as [[string, string], [string, string]];
+    const [[, first], [, second]] = post.mock.calls as unknown as [[string, string], [string, string]];
     expect(second).not.toBe(first);
   });
 
@@ -288,5 +288,246 @@ describe("buildThread", () => {
     expect(input()!.value).toBe("Not yet");
     expect(replies()).toHaveLength(0);
     expect(send()!.disabled).toBe(false);
+  });
+});
+
+describe("buildThread — images", () => {
+  const PNG = "data:image/png;base64,AAAA";
+  const codec = {
+    decode: async (b: Blob) => ({ width: 10, height: 10, close: () => {}, name: (b as File).name }),
+    encode: (img: { name?: string }, _w: number, _h: number, type: string) => `data:${type};base64,${img.name ?? "A"}`,
+  };
+  const img = (name: string, type = "image/png") => new File(["x"], name, { type });
+
+  function attachMount(feedback = makeFeedback([])) {
+    const m = mount(feedback, { canAttach: true, codec: codec as never });
+    return {
+      ...m,
+      attach: () => m.root?.querySelector<HTMLButtonElement>(".sp-thread-attach") ?? null,
+      pending: () => [...(m.root?.querySelectorAll<HTMLImageElement>(".sp-thread-pending img") ?? [])],
+      status: () => m.root?.querySelector<HTMLElement>('[role="status"]') ?? null,
+      async pick(...files: File[]) {
+        const p = m.root!.querySelector<HTMLInputElement>('input[type="file"]')!;
+        Object.defineProperty(p, "files", { value: files, configurable: true });
+        p.dispatchEvent(new Event("change"));
+        await flush();
+        await flush();
+      },
+      async sendText(text: string) {
+        m.input()!.value = text;
+        m.input()!.dispatchEvent(new Event("input"));
+        m.send()!.click();
+        await flush();
+      },
+      async paste(files: File[], text = "", items: unknown[] = []) {
+        const e = new Event("paste", { cancelable: true }) as ClipboardEvent;
+        Object.defineProperty(e, "clipboardData", {
+          value: { files, items, getData: (k: string) => (k === "text/plain" ? text : "") },
+        });
+        m.input()!.dispatchEvent(e);
+        await flush();
+        await flush();
+        return e;
+      },
+    };
+  }
+
+  it("picks, validates, removes, caps, sends, and retries images with clientId/focus/disabled preservation", async () => {
+    expect(mount(makeFeedback([])).root?.querySelector(".sp-thread-attach, input[type='file']")).toBeNull();
+    const m = attachMount();
+    expect(m.attach()?.textContent).toBe(t("comments.attach"));
+    expect(m.root?.querySelector<HTMLInputElement>('input[type="file"]')?.accept).toBe(
+      "image/jpeg,image/png,image/webp",
+    );
+
+    await m.pick(img("anim", "image/gif"));
+    expect(m.pending()).toHaveLength(0);
+    expect(m.error()?.textContent).toBe(t("comments.imageError.type"));
+
+    await m.pick(img("one"), img("two"));
+    expect(m.pending().map((i) => i.src)).toEqual(["data:image/png;base64,one", "data:image/png;base64,two"]);
+    expect(
+      [...(m.root?.querySelectorAll(".sp-thread-pending-remove") ?? [])].map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Remove image 1", "Remove image 2"]);
+    expect(m.status()?.textContent).toBe("Images attached: 2 of 4");
+
+    m.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    expect(m.pending().map((i) => i.src)).toEqual(["data:image/png;base64,two"]);
+    expect(m.status()?.textContent).toBe(t("comments.imageRemoved"));
+
+    m.send()!.click();
+    await flush();
+    expect(m.post).not.toHaveBeenCalled();
+    expect(m.error()?.textContent).toBe(t("comments.needsText"));
+
+    m.post.mockResolvedValue(makeComment({ id: "c-9", attachments: [{ url: PNG }] }));
+    await m.sendText("See attached");
+    expect(m.post).toHaveBeenCalledWith("See attached", expect.any(String), ["data:image/png;base64,two"]);
+    expect(m.pending()).toHaveLength(0);
+    expect(m.replies()[0]?.querySelector<HTMLImageElement>(".sp-comment-image img")?.src).toBe(PNG);
+
+    const r = attachMount();
+    r.post.mockRejectedValue(new Error("offline"));
+    await r.pick(img("1"), img("2"), img("3"), img("4"), img("5"));
+    expect(r.pending()).toHaveLength(4);
+    expect(r.error()?.textContent).toBe("A reply holds at most 4 images.");
+    expect(r.attach()?.getAttribute("aria-disabled")).toBe("true");
+    const rm = r.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!;
+    r.input()!.value = "Look";
+    r.input()!.dispatchEvent(new Event("input"));
+    r.send()!.click();
+    rm.focus();
+    await flush();
+    expect(rm.isConnected && document.activeElement === rm).toBe(true);
+    expect(r.attach()?.getAttribute("aria-disabled")).toBe("true");
+    await r.sendText("Look");
+    rm.click();
+    await r.sendText("Look");
+    const ids = r.post.mock.calls.map(([, id]) => id);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("handles paste/drop heuristics, safe thumbnail zoom, and image-cap vs thread-cap UX", async () => {
+    const m = attachMount();
+    expect((await m.paste([img("pasted")])).defaultPrevented).toBe(true);
+    expect((await m.paste([], "hello", [{ kind: "string" }])).defaultPrevented).toBe(false);
+    expect((await m.paste([img("cells")], "https://acme.example/pricing\r\n")).defaultPrevented).toBe(false);
+    for (const name of ["Screenshot 2026-12-03 at 10.24.png", "https://example.com/photo.jpg"]) {
+      expect((await m.paste([img(name)], name)).defaultPrevented).toBe(true);
+    }
+    expect(m.pending()).toHaveLength(3);
+
+    const drop = new Event("drop", { cancelable: true, bubbles: true }) as DragEvent;
+    Object.defineProperty(drop, "dataTransfer", {
+      value: { types: ["Files"], files: [img("doc", "application/pdf")], items: [] },
+    });
+    m.root!.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(m.error()?.textContent).toBe(t("comments.imageError.type"));
+
+    const { replies } = mount(
+      makeFeedback([makeComment({ attachments: [{ url: PNG }, { url: "javascript:alert(1)" }] })]),
+    );
+    const btns = replies()[0]?.querySelectorAll<HTMLButtonElement>(".sp-comment-image") ?? [];
+    expect(btns).toHaveLength(1);
+    const thumb = btns[0]!.querySelector("img")!;
+    expect(thumb.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(thumb.alt).toBe("Attached image 1 of 1");
+    btns[0]!.click();
+    expect(btns[0]!.getAttribute("aria-expanded")).toBe("true");
+
+    for (const [comments, key] of [
+      [[], "comments.imagesFull"],
+      [Array.from({ length: 100 }, (_, i) => makeComment({ id: `c-${i}` })), "comments.full"],
+    ] as const) {
+      const capped = attachMount(makeFeedback([...comments]));
+      capped.post.mockRejectedValue(new StoreLimitError());
+      await capped.pick(img("one"));
+      await capped.sendText("Look");
+      expect(capped.error()?.textContent).toBe(t(key));
+    }
+
+    const fullImgs = attachMount(
+      makeFeedback(Array.from({ length: 10 }, (_, i) => makeComment({ id: `c-${i}`, attachments: [{ url: PNG }] }))),
+    );
+    expect(fullImgs.attach()?.hidden).toBe(true);
+    await fullImgs.paste([img("late")]);
+    expect(fullImgs.pending()).toHaveLength(0);
+    expect(fullImgs.error()?.textContent).toBe(t("comments.imagesFull"));
+  });
+
+  it("covers attach click, dragover/drop, encoding-in-flight, full-draft room check, and non-CommentImageError fallback", async () => {
+    const m = attachMount();
+    const picker = m.root!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const clickSpy = vi.spyOn(picker, "click");
+    m.attach()!.click();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    await m.pick();
+    await m.paste([]);
+    expect(m.pending()).toHaveLength(0);
+
+    const dragNoFiles = new Event("dragover", { cancelable: true }) as DragEvent;
+    Object.defineProperty(dragNoFiles, "dataTransfer", { value: { types: ["text/plain"], dropEffect: "" } });
+    m.root!.dispatchEvent(dragNoFiles);
+    expect(dragNoFiles.defaultPrevented).toBe(false);
+
+    const drag = new Event("dragover", { cancelable: true }) as DragEvent;
+    Object.defineProperty(drag, "dataTransfer", { value: { types: ["Files"], dropEffect: "" } });
+    m.root!.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
+    expect(drag.dataTransfer!.dropEffect).toBe("copy");
+
+    const dropNoFiles = new Event("drop", { cancelable: true }) as DragEvent;
+    Object.defineProperty(dropNoFiles, "dataTransfer", { value: { types: ["text/plain"], files: [], items: [] } });
+    m.root!.dispatchEvent(dropNoFiles);
+    expect(dropNoFiles.defaultPrevented).toBe(false);
+
+    const dropImg = new Event("drop", { cancelable: true }) as DragEvent;
+    Object.defineProperty(dropImg, "dataTransfer", { value: { types: ["Files"], files: [img("dropped")], items: [] } });
+    m.root!.dispatchEvent(dropImg);
+    await flush();
+    await flush();
+    expect(m.pending().map((i) => i.src)).toEqual(["data:image/png;base64,dropped"]);
+
+    await m.pick(img("2"), img("3"), img("4"));
+    m.attach()!.click();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    await m.pick(img("5"));
+    expect(m.error()?.textContent).toBe("A reply holds at most 4 images.");
+
+    let release!: () => void;
+    const slowCodec = {
+      decode: () => new Promise<never>(() => {}),
+      encode: () => {
+        throw new Error("boom");
+      },
+    };
+    const busy = mount(makeFeedback([]), {
+      canAttach: true,
+      codec: {
+        decode: () =>
+          new Promise((resolve) => {
+            release = () => resolve({ width: 10, height: 10, close: () => {} });
+          }),
+        encode: slowCodec.encode,
+      } as never,
+    });
+    const busyPicker = busy.root!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(busyPicker, "files", { value: [img("slow")], configurable: true });
+    busyPicker.dispatchEvent(new Event("change"));
+    busy.input()!.value = "Hi";
+    busy.send()!.click();
+    expect(busy.post).not.toHaveBeenCalled();
+    expect(busy.root!.querySelector('[role="status"]')?.textContent).toBe(t("comments.imagePreparing"));
+    release();
+    await flush();
+    await flush();
+    expect(busy.error()?.textContent).toBe(t("comments.imageError.decode"));
+
+    let resolvePost!: (v: null) => void;
+    m.post.mockReturnValue(
+      new Promise((r) => {
+        resolvePost = r;
+      }),
+    );
+    m.input()!.value = "Hold";
+    m.send()!.click();
+    m.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    m.root!.dispatchEvent(dropImg);
+    expect(m.pending()).toHaveLength(4);
+    resolvePost(null);
+    await flush();
+    for (let i = 0; i < 4; i++) m.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    expect(document.activeElement).toBe(m.attach());
+    Object.defineProperty(picker, "files", { value: null, configurable: true });
+    picker.dispatchEvent(new Event("change"));
+    m.input()!.dispatchEvent(new Event("paste"));
+    const capped = mount(
+      makeFeedback(Array.from({ length: 10 }, (_, i) => makeComment({ id: `f-${i}`, attachments: [{ url: PNG }] }))),
+      { canAttach: true, draft: { text: "", images: [PNG] }, codec: codec as never },
+    );
+    capped.root!.querySelector<HTMLButtonElement>(".sp-thread-pending-remove")!.click();
+    expect(document.activeElement).toBe(capped.input());
   });
 });

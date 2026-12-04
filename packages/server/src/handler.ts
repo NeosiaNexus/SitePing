@@ -121,6 +121,7 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>(
     logger: customLogger,
     describeError,
     maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
+    commentAttachments: attachmentsEnabled,
   } = options as SitepingHandlerBaseOptions<Principal>;
   if (!store) {
     throw new SitepingConfigError("CONFIG_STORE_MISSING", "[siteping] createSitepingHandler requires a `store`.");
@@ -169,6 +170,8 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>(
     );
   }
   const notify = createNotifier(webhookList, waitUntil, pipeline);
+  const acceptsAttachments =
+    store.addComment !== undefined && store.commentAttachments === true && attachmentsEnabled !== false;
 
   return {
     OPTIONS: (request: Request): Response => preflightResponse(request, allowedOrigins),
@@ -181,6 +184,7 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>(
         pipeline,
         notify,
         beforeComment,
+        acceptsAttachments,
         onCommentCreated: hooks.onCommentCreated?.bind(hooks),
       }),
       createFeedbackOperation({
@@ -192,7 +196,7 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>(
         onCreated: hooks.onCreated?.bind(hooks),
       }),
     ),
-    GET: listFeedbacksOperation({ store, pipeline }),
+    GET: listFeedbacksOperation({ store, pipeline, acceptsAttachments }),
     PATCH: updateFeedbackOperation({ store, pipeline, notify, onUpdated: hooks.onUpdated?.bind(hooks) }),
     DELETE: routeByBody(
       pipeline,

@@ -3,6 +3,8 @@ import {
   type CommentCreateOutcome,
   type CommentRecord,
   clampPagination,
+  commentLimitError,
+  extractAttachmentUrls,
   type FeedbackCreateInput,
   type FeedbackPage,
   type FeedbackQuery,
@@ -14,6 +16,7 @@ import {
   isStoreDuplicate,
   isStoreNotFound,
   isUnreachableOffset,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
   MAX_COMMENTS_PER_FEEDBACK,
   SCREENSHOT_DELETE_CONCURRENCY,
   type ScreenshotStorage,
@@ -22,13 +25,13 @@ import {
   type SitepingStore,
   type SitepingWarnLogger,
   StoreDuplicateError,
-  StoreLimitError,
   StoreNotFoundError,
   StoreValueTooLongError,
   screenshotMimeType,
   settleWithConcurrencyLimit,
   toStorableText,
   toStorableValue,
+  uploadCommentAttachments,
   warnSafely,
 } from "@siteping/core";
 import {
@@ -232,6 +235,17 @@ function detectActiveProvider(prisma: unknown): string | null {
   }
 }
 
+function detectCommentAttachments(prisma: unknown): boolean {
+  try {
+    const fields = (
+      prisma as { _runtimeDataModel?: { models?: { SitepingComment?: { fields?: { name?: unknown }[] } } } } | null
+    )?._runtimeDataModel?.models?.SitepingComment?.fields;
+    return Array.isArray(fields) && fields.some((field) => field?.name === "attachments");
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Options accepted by `PrismaStore`.
  */
@@ -259,6 +273,7 @@ export interface PrismaStoreOptions {
    * persisted inline on `Feedback.screenshotUrl` with a one-time warn.
    */
   screenshotStorage?: ScreenshotStorage | undefined;
+  commentAttachments?: boolean | undefined;
   /**
    * Where degraded-but-handled situations are reported — a failed screenshot
    * upload or cleanup, screenshots stored inline. Defaults to `console`; a
@@ -381,6 +396,8 @@ export class PrismaStore implements SitepingStore {
   declare readonly addCommentIfAbsent?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentCreateOutcome>;
   /** Delete one comment from a feedback's thread — defined under the same condition as {@link addComment}. */
   declare readonly deleteComment?: (feedbackId: string, commentId: string) => Promise<void>;
+  readonly commentAttachments: boolean = false;
+  private readonly hasAttachmentsColumn: boolean = false;
 
   constructor(prisma: SitepingPrismaClient, options: PrismaStoreOptions = {}) {
     this.prisma = prisma;
@@ -392,10 +409,13 @@ export class PrismaStore implements SitepingStore {
       // A subclass that overrides `addComment` alone keeps it as the write
       // path: an `addCommentIfAbsent` derived beside it would bypass it. One
       // that overrides `addCommentIfAbsent` gets an `addComment` built on it.
+      const ownWritePath = !this.addComment && !this.addCommentIfAbsent;
       if (!this.addComment) this.addCommentIfAbsent ??= (id, data) => this.insertComment(comments, id, data);
       const addCommentIfAbsent = this.addCommentIfAbsent;
       if (addCommentIfAbsent) this.addComment ??= async (id, data) => (await addCommentIfAbsent(id, data)).comment;
       this.deleteComment ??= (feedbackId, commentId) => this.removeComment(comments, feedbackId, commentId);
+      this.hasAttachmentsColumn = options.commentAttachments === true || detectCommentAttachments(prisma);
+      this.commentAttachments = ownWritePath && this.hasAttachmentsColumn && options.commentAttachments !== false;
     }
     if (typeof options.caseInsensitiveSearch === "boolean") {
       this.caseInsensitiveSearch = options.caseInsensitiveSearch;
@@ -543,7 +563,7 @@ export class PrismaStore implements SitepingStore {
       this.inlineFallbackWarned = true;
       warnSafely(
         this.logger,
-        "[siteping] PrismaStore: no `screenshotStorage` configured — base64 data URLs are persisted inline on Feedback.screenshotUrl. Configure a ScreenshotStorage (S3/R2/…) for production.",
+        "[siteping] PrismaStore: no `screenshotStorage` configured — base64 data URLs are persisted inline on Feedback.screenshotUrl (and SitepingComment.attachments). Configure a ScreenshotStorage (S3/R2/…) for production.",
         {},
       );
     }
@@ -583,10 +603,36 @@ export class PrismaStore implements SitepingStore {
   private async storedScreenshotUrls(projectName: string): Promise<string[]> {
     if (!this.screenshotStorage?.delete) return [];
     const rows = (await this.prisma.sitepingFeedback.findMany({
-      where: { projectName, screenshotUrl: { not: null } },
-      select: { screenshotUrl: true },
-    })) as ReadonlyArray<{ screenshotUrl: string | null }>;
-    return rows.map((row) => row.screenshotUrl).filter(isStoredScreenshotUrl);
+      where: this.hasAttachmentsColumn ? { projectName } : { projectName, screenshotUrl: { not: null } },
+      select: this.hasAttachmentsColumn ? { id: true, screenshotUrl: true } : { screenshotUrl: true },
+    })) as ReadonlyArray<{ id?: string; screenshotUrl: string | null }>;
+    const images = this.hasAttachmentsColumn
+      ? await this.storedCommentImageUrls(rows.map((row) => row.id as string))
+      : [];
+    return [...rows.map((row) => row.screenshotUrl).filter(isStoredScreenshotUrl), ...images];
+  }
+
+  private async commentAttachmentUrls(
+    comments: PrismaModelDelegate,
+    where: Record<string, unknown>,
+  ): Promise<string[][]> {
+    const rows = (await comments.findMany({ where, select: { attachments: true } })) as ReadonlyArray<{
+      attachments?: unknown;
+    }>;
+    return rows.map((row) => extractAttachmentUrls(row.attachments));
+  }
+
+  private async storedCommentImageUrls(feedbackIds: readonly string[]): Promise<string[]> {
+    const comments = this.prisma.sitepingComment;
+    if (!comments || !this.hasAttachmentsColumn || !this.screenshotStorage?.delete) return [];
+    const urls: string[] = [];
+    for (let start = 0; start < feedbackIds.length; start += PROJECT_DELETE_CHUNK_SIZE) {
+      const lists = await this.commentAttachmentUrls(comments, {
+        feedbackId: { in: feedbackIds.slice(start, start + PROJECT_DELETE_CHUNK_SIZE) },
+      });
+      urls.push(...lists.flat().filter(isStoredScreenshotUrl));
+    }
+    return urls;
   }
 
   async findByClientId(clientId: string): Promise<FeedbackRecord | null> {
@@ -678,8 +724,28 @@ export class PrismaStore implements SitepingStore {
       data.authorRole === "client" &&
       (await comments.count({ where: { feedbackId, authorRole: "client" } })) >= MAX_COMMENTS_PER_FEEDBACK
     ) {
-      throw new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
+      throw commentLimitError();
     }
+
+    const images = this.commentAttachments ? (data.attachments ?? []) : [];
+    if (images.length > 0) {
+      if (!(await this.prisma.sitepingFeedback.findUnique({ where: { id: feedbackId }, select: { id: true } }))) {
+        throw new StoreNotFoundError();
+      }
+      if (data.authorRole === "client") {
+        const lists = await this.commentAttachmentUrls(comments, { feedbackId, authorRole: "client" });
+        if (lists.filter((urls) => urls.length > 0).length >= MAX_ATTACHED_COMMENTS_PER_FEEDBACK) {
+          throw commentLimitError("attachedComments");
+        }
+      }
+    }
+    const attachments = await uploadCommentAttachments(images, {
+      feedbackId,
+      storage: this.screenshotStorage,
+      onInline: () => this.inlineScreenshot(images[0]?.dataUrl ?? null),
+      onCleanup: (uploaded) => this.discardScreenshots(uploaded),
+      errorMessage: "Could not store a comment image — the comment was not saved",
+    });
 
     try {
       const comment = (await comments.create({
@@ -690,12 +756,29 @@ export class PrismaStore implements SitepingStore {
           authorEmail: data.authorEmail,
           authorRole: data.authorRole,
           clientId: data.clientId,
+          ...(attachments && { attachments }),
         },
       })) as CommentRecord;
       return { comment, created: true };
     } catch (error) {
-      const winner = isStoreDuplicate(error) ? await this.findComment(comments, data.clientId) : null;
-      if (winner) return { comment: winner, created: false };
+      let stored: CommentRecord | null = null;
+      try {
+        stored = isStoreDuplicate(error) || attachments ? await this.findComment(comments, data.clientId) : null;
+      } catch (lookupError) {
+        warnSafely(
+          this.logger,
+          attachments
+            ? "[siteping] PrismaStore: comment images kept — the insert's outcome is unknown"
+            : "[siteping] PrismaStore: could not read back the comment of a failed insert",
+          { clientId: data.clientId, error: lookupError },
+        );
+        throw toStoreError(error);
+      }
+      if (attachments) {
+        const kept = new Set(extractAttachmentUrls(stored?.attachments));
+        await this.discardScreenshots(attachments.map((a) => a.url).filter((url) => !kept.has(url)));
+      }
+      if (stored && isStoreDuplicate(error)) return { comment: stored, created: false };
       throw toStoreError(error);
     }
   }
@@ -710,22 +793,30 @@ export class PrismaStore implements SitepingStore {
    */
   private async removeComment(comments: PrismaModelDelegate, feedbackId: string, commentId: string): Promise<void> {
     const where = { id: toStorableText(commentId), feedbackId: toStorableText(feedbackId) };
+    const images =
+      this.hasAttachmentsColumn && this.screenshotStorage?.delete
+        ? (await this.commentAttachmentUrls(comments, where)).flat()
+        : [];
     const { count } = (await comments.deleteMany({ where })) as { count: number };
     if (count === 0) throw new StoreNotFoundError();
+    await this.discardScreenshots(images);
   }
 
   async deleteFeedback(id: string): Promise<void> {
-    let deleted: { screenshotUrl?: string | null } | null;
+    let deleted: { screenshotUrl?: string | null; comments?: ReadonlyArray<{ attachments?: unknown }> } | null;
     try {
-      // Prisma returns the deleted row — the only chance to learn which
-      // screenshot object the feedback owned.
-      deleted = (await this.prisma.sitepingFeedback.delete({ where: { id: toStorableText(id) } })) as {
-        screenshotUrl?: string | null;
-      } | null;
+      const images = this.hasAttachmentsColumn && Boolean(this.screenshotStorage?.delete);
+      deleted = (await this.prisma.sitepingFeedback.delete({
+        where: { id: toStorableText(id) },
+        ...(images && { include: { comments: { select: { attachments: true } } } }),
+      })) as typeof deleted;
     } catch (error) {
       throw toStoreError(error);
     }
-    await this.discardScreenshots([deleted?.screenshotUrl]);
+    await this.discardScreenshots([
+      deleted?.screenshotUrl,
+      ...(deleted?.comments ?? []).flatMap((comment) => extractAttachmentUrls(comment.attachments)),
+    ]);
   }
 
   /**
@@ -764,8 +855,10 @@ export class PrismaStore implements SitepingStore {
     const own = rows.filter((row) => row.projectName === storableName);
     for (let start = 0; start < own.length; start += PROJECT_DELETE_CHUNK_SIZE) {
       const chunk = own.slice(start, start + PROJECT_DELETE_CHUNK_SIZE);
-      await this.prisma.sitepingFeedback.deleteMany({ where: { id: { in: chunk.map((row) => row.id) } } });
-      await this.discardScreenshots(chunk.map((row) => row.screenshotUrl));
+      const ids = chunk.map((row) => row.id);
+      const images = await this.storedCommentImageUrls(ids);
+      await this.prisma.sitepingFeedback.deleteMany({ where: { id: { in: ids } } });
+      await this.discardScreenshots([...chunk.map((row) => row.screenshotUrl), ...images]);
     }
   }
 
@@ -909,11 +1002,13 @@ export function createSitepingHandler<Principal extends SitepingPrincipal>({
   }
 
   // Safe: the throw above guarantees at least one is defined
+  const { commentAttachments } = serverOptions;
   const store: SitepingStore =
     providedStore ??
     new PrismaStore(prisma as NonNullable<typeof prisma>, {
       screenshotStorage,
       ...(typeof caseInsensitiveSearch === "boolean" ? { caseInsensitiveSearch } : {}),
+      ...(typeof commentAttachments === "boolean" ? { commentAttachments } : {}),
       // The handler's logger reports the store's warnings too, when it takes them (console, winston…).
       ...(takesWarnings(serverOptions.logger) ? { logger: serverOptions.logger } : {}),
     });

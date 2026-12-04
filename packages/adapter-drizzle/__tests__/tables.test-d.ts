@@ -1,4 +1,4 @@
-import type { AnnotationRecord, CommentRecord, FeedbackRecord } from "@siteping/core";
+import type { AnnotationRecord, CommentAttachment, CommentRecord, FeedbackRecord } from "@siteping/core";
 import { expectTypeOf, test } from "vitest";
 import type { LibSQLSitepingStoreOptions, SitepingSqliteTables } from "../src/libsql/index.js";
 import type { PgSitepingStoreOptions, SitepingPgTables } from "../src/pg/index.js";
@@ -20,7 +20,9 @@ test("PostgreSQL tables match the core records", () => {
   expectTypeOf<FeedbackSelect["messageSearch"]>().toEqualTypeOf<string | null>();
   expectTypeOf<Omit<AnnotationSelect, "position">>().toEqualTypeOf<AnnotationRecord>();
   expectTypeOf<AnnotationSelect["position"]>().toEqualTypeOf<number>();
-  expectTypeOf<Omit<CommentSelect, "position">>().toEqualTypeOf<CommentRecord>();
+  expectTypeOf<Omit<CommentSelect, "position" | "attachments">>().toEqualTypeOf<Omit<CommentRecord, "attachments">>();
+  expectTypeOf<CommentSelect["attachments"]>().toEqualTypeOf<CommentAttachment[] | null>();
+  expectTypeOf<CommentSelect["attachments"]>().toExtend<CommentRecord["attachments"]>();
   expectTypeOf<CommentSelect["position"]>().toEqualTypeOf<number>();
 });
 
@@ -32,7 +34,9 @@ test("SQLite / libSQL tables match the core records", () => {
   expectTypeOf<FeedbackSelect["messageSearch"]>().toEqualTypeOf<string | null>();
   expectTypeOf<Omit<AnnotationSelect, "position">>().toEqualTypeOf<AnnotationRecord>();
   expectTypeOf<AnnotationSelect["position"]>().toEqualTypeOf<number>();
-  expectTypeOf<Omit<CommentSelect, "position">>().toEqualTypeOf<CommentRecord>();
+  expectTypeOf<Omit<CommentSelect, "position" | "attachments">>().toEqualTypeOf<Omit<CommentRecord, "attachments">>();
+  expectTypeOf<CommentSelect["attachments"]>().toEqualTypeOf<CommentAttachment[] | null>();
+  expectTypeOf<CommentSelect["attachments"]>().toExtend<CommentRecord["attachments"]>();
   expectTypeOf<CommentSelect["position"]>().toEqualTypeOf<number>();
 });
 

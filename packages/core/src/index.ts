@@ -38,7 +38,12 @@ export type {
 } from "./schema.js";
 export { isRelationField, isScalarField, SITEPING_MODELS } from "./schema.js";
 export type { ScreenshotStorage } from "./screenshot-storage.js";
-export { SCREENSHOT_DELETE_CONCURRENCY, screenshotMimeType } from "./screenshot-storage.js";
+export {
+  extractAttachmentUrls,
+  SCREENSHOT_DELETE_CONCURRENCY,
+  screenshotMimeType,
+  uploadCommentAttachments,
+} from "./screenshot-storage.js";
 export type { CollectionStore, CollectionStoreBackend } from "./store-helpers.js";
 export {
   buildAnnotationRecord,
@@ -57,6 +62,8 @@ export type {
   AnnotationResponse,
   BuiltinLocale,
   ClosedFeedbackStatus,
+  CommentAttachment,
+  CommentAttachmentInput,
   CommentAuthorRole,
   CommentCreateInput,
   CommentCreateOutcome,
@@ -109,6 +116,7 @@ export type {
   SitepingStoreConfig,
   SitepingTheme,
   SitepingUnsubscribe,
+  StoreLimit,
 } from "./types.js";
 export {
   ANCHOR_ELEMENT_ID_MAX,
@@ -116,9 +124,12 @@ export {
   BUILTIN_LOCALES,
   CLIENT_ID_MAX_LENGTH,
   CLOSED_FEEDBACK_STATUSES,
+  COMMENT_ATTACHMENT_MAX_LENGTH,
+  COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH,
   COMMENT_AUTHOR_ROLES,
   COMMENT_BODY_MAX_LENGTH,
   CONSOLE_DIAGNOSTIC_LEVELS,
+  commentLimitError,
   FEEDBACK_STATUSES,
   FEEDBACK_TYPES,
   flattenAnnotation,
@@ -129,6 +140,8 @@ export {
   isStoreNotFound,
   isStorePersistence,
   isStoreValueTooLong,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENT_ATTACHMENTS,
   MAX_COMMENTS_PER_FEEDBACK,
   OPEN_FEEDBACK_STATUSES,
   PROJECT_NAME_MAX_LENGTH,

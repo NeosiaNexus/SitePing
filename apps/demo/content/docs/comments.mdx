@@ -35,6 +35,10 @@ The drawer shows the opened feedback's thread, and lets your team reply and dele
 - **Nothing is optimistic**: a reply shows once stored, and a failure keeps the draft — so does a reply the source leaves unanswered for 30 seconds, and a late answer still shows it. Escape in a draft leaves the field rather than closing the drawer. Deleting a reply asks first, and a reply someone else deleted already simply goes; like every `DELETE`, it needs the `apiKey` or your access policy's consent.
 - **Headless**: `useSitepingInbox` returns `canComment`, `canDeleteComment`, `addComment(id, body, clientId?)` and `deleteComment(id, commentId)` — see [the hook](/docs/dashboard/headless#discussion-threads). A [custom source](/docs/dashboard/sources#discussion-threads) opts in with `addComment` and `removeComment`.
 
+## Images in replies
+
+Reviewers can attach up to 4 JPEG, PNG or WebP images per reply (re-encoded on a canvas to ≤1600 px / ~450 KB each, 2 MB total per reply, max 10 `client` replies with images per thread). Images use the configured `ScreenshotStorage` (or inline data URLs without one) and are deleted with their reply, feedback or project. Set `commentAttachments: false` on the server handler to disable them (`501`).
+
 ## What a comment holds
 
 | Field | Type | Notes |
@@ -46,6 +50,7 @@ The drawer shows the opened feedback's thread, and lets your team reply and dele
 | `authorEmail` | `string` | A valid address, or `""` when the author has none on file (a dashboard user). Redacted like the feedback's — see [emails](#reviewer-emails) |
 | `authorRole` | `"client" \| "team"` | `client` for the reviewer on the site, `team` for the project side — see [who speaks as the team](#who-speaks-as-the-team) |
 | `createdAt` | ISO string | When the store saved it |
+| `attachments` | `{ url }[]`, optional | The reply's [images](#images-in-replies), in order, as `<img src>` URLs: the storage's URL, or a `data:` URL without one. Left out when it has none |
 
 Every feedback in a response carries `comments`, oldest first: `[]` when the thread is empty, or when the store keeps no comments at all.
 
@@ -104,7 +109,7 @@ The `GET` list is unchanged, with three additions: each feedback's `comments`; a
     }
   ],
   "total": 1,
-  "capabilities": { "comments": true, "deleteComments": true },
+  "capabilities": { "comments": true, "deleteComments": true, "commentAttachments": true },
   "permissions": { "canDeleteAll": false }
 }
 ```

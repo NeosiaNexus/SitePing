@@ -14,7 +14,8 @@
  * ```
  */
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ScreenshotStorage } from "./screenshot-storage.js";
 import { toStorableText } from "./text.js";
 import type { CommentCreateInput, DiagnosticsSnapshot, FeedbackCreateInput, SitepingStore } from "./types.js";
 import {
@@ -22,8 +23,13 @@ import {
   isStoreLimit,
   isStoreNotFound,
   isStorePersistence,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENT_ATTACHMENTS,
   MAX_COMMENTS_PER_FEEDBACK,
 } from "./types.js";
+
+const TINY_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 // ---------------------------------------------------------------------------
 // Test fixture
@@ -997,7 +1003,9 @@ export function testSitepingStore(
           commentInput({ body: "Fixed in the next deploy", authorEmail: "" }),
         );
 
-        expect(first).toEqual({
+        const { attachments, ...stored } = first;
+        expect(attachments ?? null).toBeNull();
+        expect(stored).toEqual({
           id: expect.any(String),
           feedbackId: fb.id,
           body: "Still broken on staging",
@@ -1168,6 +1176,53 @@ export function testSitepingStore(
         }
       });
 
+      const imageUrls = (c: { attachments?: Array<{ url: string }> | null | undefined } | undefined) =>
+        (c?.attachments ?? []).map((a) => a.url);
+      const pictured = (authorRole: "client" | "team" = "client", count = 1) =>
+        commentInput({ authorRole, attachments: Array.from({ length: count }, () => ({ dataUrl: TINY_PNG })) });
+
+      it("persists reply images in order, handles replay, caps client replies, and deletes cleanly (when commentAttachments)", async () => {
+        if (!store.addComment || !store.commentAttachments || !store.deleteComment) return;
+
+        const fb = await store.createFeedback(createInput({ clientId: "pictured" }));
+        const input = pictured("client", MAX_COMMENT_ATTACHMENTS);
+        const comment = await store.addComment(fb.id, input);
+        const plain = await store.addComment(fb.id, commentInput());
+        const urls = imageUrls(comment);
+        expect(urls).toHaveLength(MAX_COMMENT_ATTACHMENTS);
+        expect(imageUrls(plain)).toEqual([]);
+        await expect(store.addComment(fb.id, input)).resolves.toEqual(comment);
+        for (const thread of await threadsOf("pictured")) {
+          expect(thread?.map((c) => c.id)).toEqual([comment.id, plain.id]);
+          expect(imageUrls(thread?.[0])).toEqual(urls);
+        }
+        await expect(store.addComment("unknown-id", pictured())).rejects.toSatisfy(isStoreNotFound);
+
+        const capped = await store.createFeedback(createInput({ clientId: "pictured-full" }));
+        await store.addComment(capped.id, pictured("team"));
+        for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK; i++) await store.addComment(capped.id, pictured());
+        await expect(store.addComment(capped.id, pictured())).rejects.toSatisfy(isStoreLimit);
+        await expect(store.addComment(capped.id, pictured())).rejects.toMatchObject({ limit: "attachedComments" });
+        await expect(store.addComment(capped.id, commentInput({ authorRole: "client" }))).resolves.toMatchObject({
+          authorRole: "client",
+        });
+        await expect(store.addComment(capped.id, pictured("team"))).resolves.toMatchObject({ authorRole: "team" });
+        for (const thread of await threadsOf("pictured-full")) {
+          expect(thread).toHaveLength(MAX_ATTACHED_COMMENTS_PER_FEEDBACK + 3);
+        }
+
+        const bulk = await store.createFeedback(
+          createInput({ projectName: "pictured-wiped", clientId: "pictured-bulk" }),
+        );
+        await store.addComment(bulk.id, pictured());
+        await store.deleteComment(fb.id, comment.id);
+        for (const thread of await threadsOf("pictured")) expect(thread).toEqual([plain]);
+        await store.deleteFeedback(fb.id);
+        await store.deleteAllFeedbacks("pictured-wiped");
+        expect(await store.findByClientId("pictured")).toBeNull();
+        expect(await store.findByClientId("pictured-bulk")).toBeNull();
+      });
+
       it("keeps every comment and status change when they race on one store (when implemented)", async () => {
         if (!store.addComment || !store.deleteComment) return;
         const addComment = store.addComment.bind(store);
@@ -1193,5 +1248,122 @@ export function testSitepingStore(
         expect(busyToo?.comments?.map((c) => c.id)).toEqual([third.id]);
       });
     });
+  });
+}
+
+export function testCommentAttachmentStorage(
+  createDb: () => {
+    createStore(opts?: {
+      screenshotStorage?: ScreenshotStorage;
+      logger?: { warn: (message: string, context: Record<string, unknown>) => void };
+    }): SitepingStore & Required<Pick<SitepingStore, "addComment" | "addCommentIfAbsent" | "deleteComment">>;
+  },
+): void {
+  const JPEG = "data:image/jpeg;base64,/9j/4AAQ";
+  const urlsOf = (c: { attachments?: Array<{ url: string }> | null | undefined } | undefined) =>
+    (c?.attachments ?? []).map((a) => a.url);
+  const reply = (attachments?: Array<{ dataUrl: string }>, authorRole: "client" | "team" = "client") =>
+    commentInput({ authorRole, ...(attachments ? { attachments } : {}) });
+  let storageSeq = 0;
+  const makeStorage = (opts: { failOn?: number; sameUrl?: boolean } = {}) => {
+    const prefix = ++storageSeq;
+    const held = new Set<string>();
+    const uploads: Array<{ feedbackId: string; mimeType: string }> = [];
+    const deletions: string[] = [];
+    let n = 0;
+    const storage: ScreenshotStorage = {
+      upload: async (_d, ctx) => {
+        if (++n === opts.failOn) throw new Error("storage down");
+        uploads.push(ctx);
+        const url = opts.sameUrl
+          ? "https://cdn.example.com/shared"
+          : `https://cdn.example.com/${prefix}/${ctx.feedbackId}/${n}`;
+        held.add(url);
+        return { url };
+      },
+      delete: async (url) => {
+        held.delete(url);
+        deletions.push(url);
+      },
+    };
+    return { storage, held, uploads, deletions };
+  };
+
+  it("handles upload MIME, inline warning, replay/cap guards, rollback, races, and delete cleanup", async () => {
+    const db = createDb();
+    const logger = { warn: vi.fn() };
+    const inline = db.createStore({ logger });
+    const fbIn = await inline.createFeedback(createInput({ screenshotDataUrl: JPEG }));
+    expect(urlsOf(await inline.addComment(fbIn.id, reply([{ dataUrl: TINY_PNG }, { dataUrl: JPEG }])))).toEqual([
+      TINY_PNG,
+      JPEG,
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+
+    const { storage, uploads, deletions, held } = makeStorage();
+    const store = db.createStore({ screenshotStorage: storage, logger });
+    const fb = await store.createFeedback(createInput({ projectName: "p1", screenshotDataUrl: JPEG }));
+    const input = reply([{ dataUrl: TINY_PNG }, { dataUrl: JPEG }]);
+    const first = await store.addCommentIfAbsent(fb.id, input);
+    expect(await store.addCommentIfAbsent(fb.id, input)).toEqual({ comment: first.comment, created: false });
+    expect(uploads).toEqual([
+      { feedbackId: fb.id, mimeType: "image/jpeg" },
+      { feedbackId: fb.id, mimeType: "image/png" },
+      { feedbackId: fb.id, mimeType: "image/jpeg" },
+    ]);
+    await expect(store.addComment("missing", reply([{ dataUrl: TINY_PNG }]))).rejects.toSatisfy(isStoreNotFound);
+    const fullFb = await inline.createFeedback(createInput());
+    for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK; i++) {
+      await inline.addComment(fullFb.id, reply([{ dataUrl: TINY_PNG }]));
+    }
+    await expect(store.addComment(fullFb.id, reply([{ dataUrl: TINY_PNG }]))).rejects.toSatisfy(isStoreLimit);
+    expect(uploads).toHaveLength(3);
+
+    const fail = makeStorage({ failOn: 2 });
+    const retryIn = reply([{ dataUrl: TINY_PNG }, { dataUrl: TINY_PNG }, { dataUrl: TINY_PNG }]);
+    const err = await db
+      .createStore({ screenshotStorage: fail.storage, logger })
+      .addComment(fbIn.id, retryIn)
+      .catch((e: unknown) => e);
+    expect(isStorePersistence(err)).toBe(true);
+    expect((err as Error).cause).toEqual(new Error("storage down"));
+    expect(fail.held.size).toBe(0);
+    await expect(store.addComment(fbIn.id, retryIn)).resolves.toMatchObject({ clientId: retryIn.clientId });
+
+    const race = makeStorage();
+    const raceIn = reply([{ dataUrl: TINY_PNG }, { dataUrl: JPEG }]);
+    const outcomes = await Promise.all(
+      [1, 2].map(() => db.createStore({ screenshotStorage: race.storage, logger }).addCommentIfAbsent(fbIn.id, raceIn)),
+    );
+    expect([...race.held].sort()).toEqual(urlsOf(outcomes.find((o) => o.created)?.comment).sort());
+
+    const shared = makeStorage({ sameUrl: true });
+    const sharedIn = reply([{ dataUrl: TINY_PNG }]);
+    await Promise.all(
+      [1, 2].map(() =>
+        db.createStore({ screenshotStorage: shared.storage, logger }).addCommentIfAbsent(fbIn.id, sharedIn),
+      ),
+    );
+    expect(shared.deletions).toEqual([]);
+
+    const f2 = await store.createFeedback(createInput({ projectName: "p2" }));
+    const plain = await store.addComment(fb.id, reply());
+    expect(urlsOf(plain)).toEqual([]);
+    const up2 = await store.addComment(fb.id, reply([{ dataUrl: JPEG }], "team"));
+    const inl = await inline.addComment(fb.id, reply([{ dataUrl: TINY_PNG }]));
+    const p2c = await store.addComment(f2.id, reply([{ dataUrl: JPEG }]));
+
+    await expect(store.deleteComment(f2.id, first.comment.id)).rejects.toSatisfy(isStoreNotFound);
+    await store.deleteComment(fb.id, inl.id);
+    expect(deletions).toEqual([]);
+    await store.deleteComment(fb.id, first.comment.id);
+    expect(deletions.sort()).toEqual(urlsOf(first.comment).sort());
+    deletions.length = 0;
+    await store.deleteFeedback(fb.id);
+    expect(deletions.sort()).toEqual([fb.screenshotUrl as string, ...urlsOf(up2)].sort());
+    deletions.length = 0;
+    await store.deleteAllFeedbacks("p2");
+    expect(deletions).toEqual(urlsOf(p2c));
+    expect(held.size).toBe(3);
   });
 }

@@ -2,14 +2,14 @@
   "openapi": "3.1.0",
   "info": {
     "title": "SitePing HTTP API",
-    "version": "1",
+    "version": "2",
     "description": "The protocol `createSitepingHandler` (`@siteping/server`) serves: one endpoint, mounted at any path (`/api/siteping` here, what `npx @siteping/cli init` generates), five methods, JSON bodies. `info.version` is the protocol version every response names in its `X-Siteping-Protocol` header, and a list response sends as `protocol`. Error strings are informational: branch on the status code. See https://siteping.dev/docs/server#wire-protocol.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
     }
   },
-  "x-siteping-protocol": 1,
+  "x-siteping-protocol": 2,
   "paths": {
     "/api/siteping": {
       "get": {
@@ -871,6 +871,23 @@
             "minLength": 1,
             "maxLength": 191,
             "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "attachments": {
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dataUrl": {
+                  "type": "string",
+                  "maxLength": 1500000,
+                  "pattern": "^data:image\\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$"
+                }
+              },
+              "required": [
+                "dataUrl"
+              ]
+            }
           }
         },
         "required": [
@@ -1239,6 +1256,20 @@
             "type": "string",
             "format": "date-time"
           },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          },
           "permissions": {
             "$ref": "#/components/schemas/CommentPermissions"
           }
@@ -1428,11 +1459,15 @@
           },
           "deleteComments": {
             "type": "boolean"
+          },
+          "commentAttachments": {
+            "type": "boolean"
           }
         },
         "required": [
           "comments",
-          "deleteComments"
+          "deleteComments",
+          "commentAttachments"
         ]
       },
       "FeedbackListPermissions": {

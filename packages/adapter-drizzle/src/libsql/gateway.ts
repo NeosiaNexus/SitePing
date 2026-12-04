@@ -1,9 +1,10 @@
-import { and, count, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { and, count, eq, getTableColumns, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
+import { INLINE_SCREENSHOT_URL_LIKE_PATTERN } from "../constants/screenshots.js";
 import { CASE_INSENSITIVE_LIKE_OPERATOR } from "../constants/search.js";
 import { GREATEST_VALUE_FUNCTION } from "../constants/sql.js";
-import { guardedCommentInsert } from "../shared/comments.js";
-import { deletedFeedbackColumns, toDeletedFeedbacks } from "../shared/deletes.js";
+import { guardedCommentInsert, sharedAttachmentGateway } from "../shared/comments.js";
+import { deletedFeedbackColumns, toDeletedFeedbacks, uploadedAttachmentUrls } from "../shared/deletes.js";
 import { feedbackRecordColumns, newestFeedbackFirst } from "../shared/feedbacks.js";
 import { buildFeedbackWhere, withSearchableMessage } from "../shared/filters.js";
 import type { FeedbackFilter, SitepingSqlGateway } from "../shared/gateway.js";
@@ -35,6 +36,28 @@ export function createLibSQLGateway(
   // (without AUTOINCREMENT a deleted maximum may be reused, which still ranks
   // the new row after every row that remains).
   const insertionOrder = sql`${sitepingFeedbacks}.rowid`;
+  const attachmentsArray = sql`CASE WHEN json_valid(${sitepingComments.attachments}) THEN (CASE WHEN json_type(${sitepingComments.attachments}) = 'array' THEN ${sitepingComments.attachments} END) END`;
+  const uploadedAttachments = sql<
+    string | null
+  >`CASE WHEN EXISTS (SELECT 1 FROM json_each(${attachmentsArray}) WHERE CASE WHEN type = 'object' THEN json_extract(value, '$.url') END NOT LIKE ${INLINE_SCREENSHOT_URL_LIKE_PATTERN}) THEN ${sitepingComments.attachments} END`;
+  const selectUploadedAttachments = (where: SQL) =>
+    db
+      .select({ attachments: uploadedAttachments })
+      .from(sitepingComments)
+      .where(and(where, isNotNull(sitepingComments.attachments)));
+
+  const attachment = sql.identifier("siteping_attachment");
+  const shared = sharedAttachmentGateway(
+    db,
+    { feedbacks: sitepingFeedbacks, comments: sitepingComments },
+    {
+      uploadedAttachments,
+      attachmentUrl: sql<
+        string | null
+      >`CASE WHEN ${attachment}.type = 'object' THEN json_extract(${attachment}.value, '$.url') END`,
+      fromAttachments: sql`${sitepingComments}, json_each(${attachmentsArray}) AS ${attachment}`,
+    },
+  );
 
   // Multi-statement writes go through `db.batch`, never an interactive
   // `db.transaction`: libSQL runs a batch as one transaction without yielding
@@ -42,6 +65,7 @@ export function createLibSQLGateway(
   // the host application's own writes on the same database never hit
   // SQLITE_BUSY because of the store.
   return {
+    ...shared,
     async insertFeedback(feedback, annotations) {
       const insertFeedbackRow = db
         .insert(sitepingFeedbacks)
@@ -102,11 +126,11 @@ export function createLibSQLGateway(
         .limit(1);
       return row ?? null;
     },
-    async insertComment(comment, maxComments) {
+    async insertComment(comment, caps) {
       const { values, condition } = guardedCommentInsert(
         { feedbacks: sitepingFeedbacks, comments: sitepingComments },
         comment,
-        maxComments,
+        caps,
       );
       const inserted = await db
         .insert(sitepingComments)
@@ -114,13 +138,6 @@ export function createLibSQLGateway(
         .onConflictDoNothing({ target: sitepingComments.clientId })
         .returning({ id: sitepingComments.id });
       return inserted.length > 0;
-    },
-    async deleteComment(feedbackId, commentId) {
-      const deleted = await db
-        .delete(sitepingComments)
-        .where(and(eq(sitepingComments.id, commentId), eq(sitepingComments.feedbackId, feedbackId)))
-        .returning({ id: sitepingComments.id });
-      return deleted.length > 0;
     },
     async findByClientId(clientId) {
       const [row] = await db
@@ -153,15 +170,25 @@ export function createLibSQLGateway(
     async deleteById(id, options) {
       // Annotations and comments cascade only with `PRAGMA foreign_keys = ON`,
       // which libSQL does not guarantee — delete them explicitly in the same batch.
-      const [, , deleted] = await db.batch([
+      const deleteRows = [
         db.delete(sitepingAnnotations).where(eq(sitepingAnnotations.feedbackId, id)),
         db.delete(sitepingComments).where(eq(sitepingComments.feedbackId, id)),
         db
           .delete(sitepingFeedbacks)
           .where(eq(sitepingFeedbacks.id, id))
           .returning(deletedFeedbackColumns(sitepingFeedbacks, options)),
+      ] as const;
+      if (!options.collectScreenshotUrls) {
+        const [, , deleted] = await db.batch(deleteRows);
+        return deleted.length > 0 ? toDeletedFeedbacks(deleted) : null;
+      }
+      const [attachments, , , deleted] = await db.batch([
+        selectUploadedAttachments(eq(sitepingComments.feedbackId, id)),
+        ...deleteRows,
       ]);
-      return deleted.length > 0 ? toDeletedFeedbacks(deleted) : null;
+      return deleted.length > 0
+        ? toDeletedFeedbacks(deleted, uploadedAttachmentUrls(attachments.map((r) => r.attachments)))
+        : null;
     },
     async deleteByProject(projectName) {
       const projectFeedbackIds = db
@@ -183,7 +210,8 @@ export function createLibSQLGateway(
         .where(eq(sitepingFeedbacks.projectName, projectName))
         .orderBy(sitepingFeedbacks.id)
         .limit(chunkSize);
-      const [, , deleted] = await db.batch([
+      const [attachments, , , deleted] = await db.batch([
+        selectUploadedAttachments(inArray(sitepingComments.feedbackId, chunkIds)),
         db.delete(sitepingAnnotations).where(inArray(sitepingAnnotations.feedbackId, chunkIds)),
         db.delete(sitepingComments).where(inArray(sitepingComments.feedbackId, chunkIds)),
         db
@@ -191,14 +219,7 @@ export function createLibSQLGateway(
           .where(inArray(sitepingFeedbacks.id, chunkIds))
           .returning(deletedFeedbackColumns(sitepingFeedbacks, { collectScreenshotUrls: true })),
       ]);
-      return toDeletedFeedbacks(deleted);
-    },
-    async findReferencedScreenshotUrls(screenshotUrls) {
-      const rows = await db
-        .selectDistinct({ screenshotUrl: sitepingFeedbacks.screenshotUrl })
-        .from(sitepingFeedbacks)
-        .where(inArray(sitepingFeedbacks.screenshotUrl, [...screenshotUrls]));
-      return new Set(rows.flatMap((row) => (row.screenshotUrl === null ? [] : [row.screenshotUrl])));
+      return toDeletedFeedbacks(deleted, uploadedAttachmentUrls(attachments.map((row) => row.attachments)));
     },
   };
 }

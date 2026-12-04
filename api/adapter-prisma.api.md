@@ -28,6 +28,7 @@ Types:
 
 ```ts
 export interface CommentCreateInput {
+    attachments?: CommentAttachmentInput[] | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -154,6 +155,8 @@ export class PrismaStore implements SitepingStore {
     readonly addComment?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentRecord>;
     readonly addCommentIfAbsent?: (feedbackId: string, data: CommentCreateInput) => Promise<CommentCreateOutcome>;
     private caseInsensitiveSearch;
+    private commentAttachmentUrls;
+    readonly commentAttachments: boolean;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
     readonly deleteComment?: (feedbackId: string, commentId: string) => Promise<void>;
@@ -162,6 +165,7 @@ export class PrismaStore implements SitepingStore {
     findByClientId(clientId: string): Promise<FeedbackRecord | null>;
     private findComment;
     getFeedbacks(query: FeedbackQuery): Promise<FeedbackPage>;
+    private readonly hasAttachmentsColumn;
     private readonly include;
     private inlineFallbackWarned;
     private inlineScreenshot;
@@ -171,6 +175,7 @@ export class PrismaStore implements SitepingStore {
     private prisma;
     private removeComment;
     private readonly screenshotStorage;
+    private storedCommentImageUrls;
     private storedScreenshotUrls;
     updateFeedback(id: string, data: FeedbackUpdateInput): Promise<FeedbackRecord>;
     private uploadScreenshot;
@@ -179,6 +184,7 @@ export class PrismaStore implements SitepingStore {
 
 export interface PrismaStoreOptions {
     caseInsensitiveSearch?: boolean;
+    commentAttachments?: boolean | undefined;
     logger?: SitepingWarnLogger | undefined;
     screenshotStorage?: ScreenshotStorage | undefined;
 }
@@ -229,6 +235,7 @@ export { SitepingRequestContext } from "@siteping/server";
 export interface SitepingStore {
     addComment?(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent?(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
+    readonly commentAttachments?: boolean | undefined;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent?(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -250,8 +257,11 @@ export class StoreDuplicateError extends Error {
 }
 
 export class StoreLimitError extends Error {
-    constructor(message?: string, options?: ErrorOptions);
+    constructor(message?: string, options?: ErrorOptions & {
+        limit?: StoreLimit | undefined;
+    });
     readonly code: "STORE_LIMIT";
+    readonly limit: StoreLimit;
 }
 
 export class StoreNotFoundError extends Error {
@@ -402,9 +412,18 @@ type CodedError<C extends string = string> = {
     code: C;
 };
 
+interface CommentAttachment {
+    url: string;
+}
+
+interface CommentAttachmentInput {
+    dataUrl: string;
+}
+
 type CommentAuthorRole = (typeof COMMENT_AUTHOR_ROLES)[number];
 
 interface CommentRecord {
+    attachments?: CommentAttachment[] | null | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -509,4 +528,6 @@ interface SitepingLogger {
     error(message: string, context: Record<string, unknown>): Promise<void> | void;
     warn?(message: string, context: Record<string, unknown>): Promise<void> | void;
 }
+
+type StoreLimit = "attachedComments" | "comments";
 ```

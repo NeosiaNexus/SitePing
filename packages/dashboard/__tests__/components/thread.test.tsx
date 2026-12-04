@@ -367,3 +367,52 @@ describe("Thread", () => {
     expect(replies()[0]?.textContent).toContain("<img src=x onerror=alert(1)>");
   });
 });
+
+describe("Thread — images", () => {
+  const PNG = "data:image/png;base64,AAAA";
+
+  it("renders safe reply images without referrer, omits empty/null, and zooms with Esc containment", () => {
+    const { replies } = renderThread({
+      comments: [
+        makeComment({
+          attachments: [
+            { url: PNG },
+            { url: PNG },
+            { url: "https://cdn.example.com/a.jpg" },
+            { url: "javascript:alert(1)" },
+          ],
+        }),
+        makeComment({ id: "c-2" }),
+        makeComment({ id: "c-3", attachments: null }),
+      ],
+    });
+
+    const images = [...(replies()[0]?.querySelectorAll<HTMLImageElement>(".spd-comment-image img") ?? [])];
+    expect(images.map((img) => img.getAttribute("src"))).toEqual([PNG, PNG, "https://cdn.example.com/a.jpg"]);
+    expect(images.map((img) => img.alt)).toEqual([
+      "Attached image 1 of 3",
+      "Attached image 2 of 3",
+      "Attached image 3 of 3",
+    ]);
+    for (const img of images) expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(replies()[1]?.querySelector(".spd-comment-images")).toBeNull();
+    expect(replies()[2]?.querySelector(".spd-comment-images")).toBeNull();
+
+    const button = replies()[0]!.querySelector<HTMLButtonElement>(".spd-comment-image")!;
+    const outside = vi.fn();
+    document.addEventListener("keydown", outside);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(button.closest("li")?.className).toBe("spd-comment-image-zoomed");
+    fireEvent.keyDown(button, { key: "Enter" });
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    outside.mockClear();
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(outside).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    document.removeEventListener("keydown", outside);
+  });
+});

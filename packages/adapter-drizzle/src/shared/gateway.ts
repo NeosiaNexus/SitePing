@@ -55,15 +55,20 @@ export interface SitepingSqlGateway {
   findComments(feedbackIds: readonly string[]): Promise<CommentRow[]>;
   /** The comment with this `clientId`, on any thread; `null` when there is none. */
   findCommentByClientId(clientId: string): Promise<CommentRow | null>;
+  countClientComments(feedbackId: string): Promise<CommentCounts>;
   /**
    * Insert a comment as the last of its thread, in one statement: nothing is
    * written when its feedback does not exist, its thread already holds
    * `maxComments`, or a comment with its `clientId` exists. Returns whether
    * it was inserted.
    */
-  insertComment(comment: CommentRow, maxComments: number): Promise<boolean>;
+  insertComment(comment: CommentRow, caps: CommentCounts): Promise<boolean>;
   /** Delete one comment of one thread; `false` when that thread has no such comment. */
-  deleteComment(feedbackId: string, commentId: string): Promise<boolean>;
+  deleteComment(
+    feedbackId: string,
+    commentId: string,
+    options: DeleteFeedbacksOptions,
+  ): Promise<{ attachmentUrls: string[] } | null>;
   findByClientId(clientId: string): Promise<FeedbackRow | null>;
   /**
    * Project of one row, `null` when no row has that id. Reads only that
@@ -106,6 +111,11 @@ export interface SitepingSqlGateway {
   findReferencedScreenshotUrls(screenshotUrls: readonly string[]): Promise<Set<string>>;
 }
 
+export interface CommentCounts {
+  comments: number;
+  attachedComments: number;
+}
+
 /** What a feedback delete reads back from the removed rows. */
 export interface DeleteFeedbacksOptions {
   /**
@@ -124,4 +134,5 @@ export interface DeletedFeedbacks {
    * or with an inline data URL); empty unless `collectScreenshotUrls`.
    */
   screenshotUrls: Array<string | null>;
+  attachmentUrls: string[];
 }

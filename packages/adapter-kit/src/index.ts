@@ -40,6 +40,8 @@ export type {
   ClosedFeedbackStatus,
   CollectionStore,
   CollectionStoreBackend,
+  CommentAttachment,
+  CommentAttachmentInput,
   CommentAuthorRole,
   CommentCreateInput,
   CommentCreateOutcome,
@@ -71,6 +73,7 @@ export type {
   Serialized,
   SitepingCapabilities,
   SitepingStore,
+  StoreLimit,
 } from "@siteping/core";
 // Status/type constants + helpers
 // Store errors — throw these from adapter implementations
@@ -81,6 +84,8 @@ export {
   buildCommentRecord,
   buildFeedbackRecord,
   CLOSED_FEEDBACK_STATUSES,
+  COMMENT_ATTACHMENT_MAX_LENGTH,
+  COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH,
   COMMENT_AUTHOR_ROLES,
   CONSOLE_DIAGNOSTIC_LEVELS,
   clampPagination,
@@ -96,6 +101,8 @@ export {
   isStorePersistence,
   isStoreValueTooLong,
   isUnreachableOffset,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENT_ATTACHMENTS,
   MAX_COMMENTS_PER_FEEDBACK,
   MAX_PAGE_LIMIT,
   OPEN_FEEDBACK_STATUSES,

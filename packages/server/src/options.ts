@@ -216,6 +216,7 @@ export interface SitepingHandlerBaseOptions<Principal> {
     input: CommentPayload,
     context: SitepingRequestContext<Principal>,
   ): CommentPayload | Promise<CommentPayload>;
+  commentAttachments?: boolean | undefined;
   /**
    * Transform each record right before it is serialized in a response, e.g.
    * read-time redaction. It receives the record as the store returned it,

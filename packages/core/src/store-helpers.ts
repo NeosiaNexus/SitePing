@@ -18,6 +18,7 @@ import { applyFeedbackFilters } from "./filters.js";
 import type {
   AnnotationCreateInput,
   AnnotationRecord,
+  CommentAttachment,
   CommentCreateInput,
   CommentCreateOutcome,
   CommentRecord,
@@ -29,7 +30,13 @@ import type {
   FeedbackUpdateInput,
   SitepingStore,
 } from "./types.js";
-import { MAX_COMMENTS_PER_FEEDBACK, StoreDuplicateError, StoreLimitError, StoreNotFoundError } from "./types.js";
+import {
+  commentLimitError,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENTS_PER_FEEDBACK,
+  StoreDuplicateError,
+  StoreNotFoundError,
+} from "./types.js";
 
 // ---------------------------------------------------------------------------
 // Record construction
@@ -72,7 +79,7 @@ export function buildAnnotationRecord(
 /** Build a persisted `CommentRecord` from its create input — stamps identity, thread and timestamp. */
 export function buildCommentRecord(
   input: CommentCreateInput,
-  ctx: { id: string; feedbackId: string; now?: Date },
+  ctx: { id: string; feedbackId: string; now?: Date; attachments?: CommentAttachment[] | null },
 ): CommentRecord {
   return {
     id: ctx.id,
@@ -83,6 +90,7 @@ export function buildCommentRecord(
     authorRole: input.authorRole,
     clientId: input.clientId,
     createdAt: ctx.now ?? new Date(),
+    ...(ctx.attachments !== undefined && { attachments: ctx.attachments }),
   };
 }
 
@@ -164,6 +172,7 @@ export interface CollectionStoreBackend {
    * gains them — over storage never written for them — on an engine update.
    */
   comments?: boolean | undefined;
+  commentAttachments?: boolean | undefined;
 }
 
 /**
@@ -349,10 +358,24 @@ export function createCollectionStore(
         data.authorRole === "client" &&
         thread.filter((c) => c.authorRole === "client").length >= MAX_COMMENTS_PER_FEEDBACK
       ) {
-        throw new StoreLimitError(`A thread holds at most ${MAX_COMMENTS_PER_FEEDBACK} client comments`);
+        throw commentLimitError();
       }
 
-      const comment = buildCommentRecord(data, { id: backend.generateId(), feedbackId });
+      const images = backend.commentAttachments ? (data.attachments ?? []) : [];
+      if (
+        images.length > 0 &&
+        data.authorRole === "client" &&
+        thread.filter((c) => c.authorRole === "client" && Boolean(c.attachments?.length)).length >=
+          MAX_ATTACHED_COMMENTS_PER_FEEDBACK
+      ) {
+        throw commentLimitError("attachedComments");
+      }
+
+      const comment = buildCommentRecord(data, {
+        id: backend.generateId(),
+        feedbackId,
+        ...(images.length > 0 && { attachments: images.map(({ dataUrl }) => ({ url: dataUrl })) }),
+      });
       const updated: FeedbackRecord = { ...current, comments: [...thread, comment] };
       await backend.persist(feedbacks.map((f) => (f === current ? updated : f)));
       return { comment, created: true };
@@ -360,6 +383,8 @@ export function createCollectionStore(
 
   return {
     ...store,
+
+    ...(backend.commentAttachments && { commentAttachments: true }),
 
     addCommentIfAbsent,
 

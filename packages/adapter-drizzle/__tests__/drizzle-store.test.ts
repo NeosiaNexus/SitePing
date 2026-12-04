@@ -5,12 +5,15 @@ import {
   type CommentCreateInput,
   type FeedbackCreateInput,
   isStoreDuplicate,
+  isStoreLimit,
   isStoreNotFound,
   isStorePersistence,
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
   SCREENSHOT_DELETE_CONCURRENCY,
   type ScreenshotStorage,
 } from "@siteping/core";
-import { getTableName, sql } from "drizzle-orm";
+import { testCommentAttachmentStorage } from "@siteping/core/testing";
+import { count, eq, getTableName, isNull, sql } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { withReplicas as withPgReplicas } from "drizzle-orm/pg-core";
 import { withReplicas as withSQLiteReplicas } from "drizzle-orm/sqlite-core";
@@ -19,10 +22,12 @@ import { PROJECT_DELETE_CHUNK_SIZE } from "../src/constants/deletes.js";
 import { DEFAULT_SITEPING_TABLE_NAMES, type SitepingTableNames } from "../src/constants/table-names.js";
 import { createLibSQLSitepingStore, createSitepingSqliteTables } from "../src/libsql/index.js";
 import { createPgSitepingStore, createSitepingPgTables } from "../src/pg/index.js";
+import { uploadedAttachmentUrls } from "../src/shared/deletes.js";
 import type { DrizzleStore, DrizzleStoreOptions } from "../src/shared/store.js";
 import { createLibSQLTestDatabase, createPgTestDatabase, type DriverCallInterceptor } from "./databases.js";
 
 const SCREENSHOT_DATA_URL = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+const COMMENT_IMAGE_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
 /** Response cap of the size-limited driver — smaller than one inline screenshot in the tests using it. */
 const RESPONSE_SIZE_LIMIT_BYTES = 16 * 1024;
 /** Timeout of a test that opens its own databases — starting PGlite takes seconds on a loaded machine. */
@@ -191,6 +196,8 @@ interface DialectUnderTest {
     createStoreWithDriverInterceptor(intercept: DriverCallInterceptor, options?: DrizzleStoreOptions): DrizzleStore;
     countAnnotations(): Promise<number>;
     countComments(): Promise<number>;
+    countCommentsWithSqlNullAttachments(): Promise<number>;
+    setCommentAttachmentsAsApplication(commentId: string, value: unknown): Promise<void>;
     /** Write through the same `db` as the host application would — an insert and a bulk update, outside the store. */
     writeAsApplication(): Promise<void>;
     /** Insert one feedback row through the exported table, as the host application would — no internal column set. */
@@ -224,6 +231,24 @@ interface DialectUnderTest {
   }>;
 }
 
+function commentAttachmentHelpers(
+  db: { update: (t: never) => any; select: (s: any) => any },
+  commentsTable: { id: any; attachments: any },
+) {
+  return {
+    async setCommentAttachmentsAsApplication(commentId: string, value: unknown) {
+      await db
+        .update(commentsTable as never)
+        .set({ attachments: value as never })
+        .where(eq(commentsTable.id, commentId));
+    },
+    async countCommentsWithSqlNullAttachments() {
+      const [row] = await db.select({ total: count() }).from(commentsTable).where(isNull(commentsTable.attachments));
+      return row?.total ?? 0;
+    },
+  };
+}
+
 const dialects: DialectUnderTest[] = [
   {
     name: "PostgreSQL (PGlite)",
@@ -238,6 +263,7 @@ const dialects: DialectUnderTest[] = [
           createPgSitepingStore(database.withDriverCallInterceptor(intercept), { ...options, tables }),
         countAnnotations: async () => (await database.db.select().from(tables.sitepingAnnotations)).length,
         countComments: async () => (await database.db.select().from(tables.sitepingComments)).length,
+        ...commentAttachmentHelpers(database.db, tables.sitepingComments),
         async writeAsApplication() {
           await database.db.insert(tables.sitepingFeedbacks).values(applicationFeedbackRow());
           await database.db.update(tables.sitepingFeedbacks).set({ authorName: "Edited by the application" });
@@ -312,6 +338,7 @@ const dialects: DialectUnderTest[] = [
           createLibSQLSitepingStore(database.withDriverCallInterceptor(intercept), { ...options, tables }),
         countAnnotations: async () => (await database.db.select().from(tables.sitepingAnnotations)).length,
         countComments: async () => (await database.db.select().from(tables.sitepingComments)).length,
+        ...commentAttachmentHelpers(database.db, tables.sitepingComments),
         async writeAsApplication() {
           await database.db.insert(tables.sitepingFeedbacks).values(applicationFeedbackRow());
           await database.db.update(tables.sitepingFeedbacks).set({ authorName: "Edited by the application" });
@@ -397,7 +424,8 @@ function recordingStorage(overrides: Partial<ScreenshotStorage> = {}) {
   const storage: ScreenshotStorage = {
     async upload(_dataUrl, context) {
       uploads.push(context);
-      return { url: `https://cdn.example.com/${context.feedbackId}.jpg` };
+      const suffix = uploads.length === 1 ? "" : `-${uploads.length}`;
+      return { url: `https://cdn.example.com/${context.feedbackId}${suffix}.jpg` };
     },
     async delete(url) {
       deletions.push(url);
@@ -1727,6 +1755,130 @@ for (const dialect of dialects) {
         expect(isStorePersistence(failure)).toBe(true);
         expect(stored.screenshotUrl).toBe(SHARED_SCREENSHOT_URL);
         expect(deletions).toEqual([]);
+      });
+    });
+    describe("comment images", () => {
+      testCommentAttachmentStorage(() => ({ createStore: (opts) => database.createStore({ logger, ...opts }) }));
+
+      const pictured = (count = 1) =>
+        commentInput({
+          authorRole: "client",
+          attachments: Array.from({ length: count }, () => ({ dataUrl: COMMENT_IMAGE_DATA_URL })),
+        });
+      const urlsOf = (c: { attachments?: Array<{ url: string }> | null | undefined }) =>
+        (c.attachments ?? []).map((a) => a.url);
+
+      it("stores SQL NULL, handles cap/post-commit races, malformed JSON, mixed inline/uploaded, and cross-table shared URLs", async () => {
+        const writer = database.createStore({ logger });
+        const fb = await writer.createFeedback(feedbackInput());
+        expect(await writer.addComment(fb.id, commentInput())).not.toHaveProperty("attachments");
+        expect(await writer.addComment(fb.id, commentInput({ attachments: [] }))).not.toHaveProperty("attachments");
+        expect(await database.countCommentsWithSqlNullAttachments()).toBe(2);
+        expect(uploadedAttachmentUrls(["{invalid", null])).toEqual([]);
+
+        const fbCap = await writer.createFeedback(feedbackInput());
+        for (let i = 0; i < MAX_ATTACHED_COMMENTS_PER_FEEDBACK - 1; i++) await writer.addComment(fbCap.id, pictured());
+        const cap = recordingStorage();
+        let raced = false;
+        const capStore = database.createStoreWithDriverInterceptor(
+          async (s, run) => {
+            if (!raced && isCommentWrite(s)) {
+              raced = true;
+              const filler = await writer.addComment(fbCap.id, pictured());
+              const res = await run();
+              await writer.deleteComment(fbCap.id, filler.id);
+              return res;
+            }
+            return run();
+          },
+          { screenshotStorage: cap.storage, logger },
+        );
+        await expect(capStore.addComment(fbCap.id, pictured(2))).rejects.toSatisfy(isStoreLimit);
+        expect([...cap.deletions].sort()).toEqual([
+          `https://cdn.example.com/${fbCap.id}-2.jpg`,
+          `https://cdn.example.com/${fbCap.id}.jpg`,
+        ]);
+        await expect(
+          database.createStore({ screenshotStorage: cap.storage, logger }).deleteFeedback("missing"),
+        ).rejects.toSatisfy(isStoreNotFound);
+
+        const fbPlainCap = await writer.createFeedback(feedbackInput());
+        for (let i = 0; i < 99; i++) await writer.addComment(fbPlainCap.id, commentInput({ authorRole: "client" }));
+        let racedPlain = false;
+        const plainCapStore = database.createStoreWithDriverInterceptor(
+          async (s, run) => {
+            if (!racedPlain && isCommentWrite(s)) {
+              racedPlain = true;
+              const filler = await writer.addComment(fbPlainCap.id, commentInput({ authorRole: "client" }));
+              const res = await run();
+              await writer.deleteComment(fbPlainCap.id, filler.id);
+              return res;
+            }
+            return run();
+          },
+          { logger },
+        );
+        await expect(plainCapStore.addComment(fbPlainCap.id, commentInput({ authorRole: "client" }))).rejects.toSatisfy(
+          isStoreLimit,
+        );
+
+        const fail = recordingStorage();
+        const fbFail = await writer.createFeedback(feedbackInput());
+        let commits = true;
+        const failStore = database.createStoreWithDriverInterceptor(
+          async (s, run) => {
+            if (!isCommentWrite(s)) return run();
+            if (!commits) throw new Error("before");
+            await run();
+            throw new Error("after");
+          },
+          { screenshotStorage: fail.storage, logger },
+        );
+        await expect(failStore.addComment(fbFail.id, pictured())).rejects.toSatisfy(isStorePersistence);
+        expect(fail.deletions).toEqual([]);
+        commits = false;
+        await expect(failStore.addComment(fbFail.id, pictured())).rejects.toSatisfy(isStorePersistence);
+        expect(fail.deletions).toEqual([`https://cdn.example.com/${fbFail.id}-2.jpg`]);
+
+        const { storage, deletions } = recordingStorage();
+        const store = database.createStore({ screenshotStorage: storage, logger });
+        for (const value of [{}, ["plain"], { a: "b" }, "x", [{ url: 42 }]]) {
+          const c = await store.addComment(fb.id, commentInput());
+          await database.setCommentAttachmentsAsApplication(c.id, value);
+          await store.deleteComment(fb.id, c.id);
+        }
+        const odd = await store.addComment(fb.id, commentInput());
+        await database.setCommentAttachmentsAsApplication(odd.id, ["plain"]);
+        const live = await store.addComment(fb.id, pictured());
+        await store.deleteComment(fb.id, live.id);
+        expect(deletions).toEqual(urlsOf(live));
+        deletions.length = 0;
+        await store.deleteFeedback(fb.id);
+        expect(deletions).toEqual([]);
+
+        const mixedDel: string[] = [];
+        let n = 0;
+        const mixedStore = database.createStore({
+          screenshotStorage: {
+            upload: async (d) => ({ url: n++ === 0 ? d : `https://cdn.example.com/m-${n}` }),
+            delete: async (u) => void mixedDel.push(u),
+          },
+          logger,
+        });
+        const fbMix = await mixedStore.createFeedback(feedbackInput());
+        const mixed = await mixedStore.addComment(fbMix.id, pictured(3));
+        await mixedStore.deleteComment(fbMix.id, mixed.id);
+        expect([...mixedDel].sort()).toEqual(urlsOf(mixed).slice(1).sort());
+
+        const shared = sharedUrlStorage();
+        const sharedStore = database.createStore({ screenshotStorage: shared.storage, logger });
+        const f1 = await sharedStore.createFeedback(feedbackInput({ screenshotDataUrl: SCREENSHOT_DATA_URL }));
+        const f2 = await sharedStore.createFeedback(feedbackInput());
+        const r = await sharedStore.addComment(f2.id, pictured());
+        await sharedStore.deleteFeedback(f1.id);
+        expect(shared.deletions).toEqual([]);
+        await sharedStore.deleteComment(f2.id, r.id);
+        expect(shared.deletions).toEqual([SHARED_SCREENSHOT_URL]);
       });
     });
   });

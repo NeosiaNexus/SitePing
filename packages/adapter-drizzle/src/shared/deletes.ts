@@ -1,5 +1,6 @@
+import { extractAttachmentUrls } from "@siteping/core";
 import { type Column, type SQL, sql } from "drizzle-orm";
-import { INLINE_SCREENSHOT_URL_LIKE_PATTERN } from "../constants/screenshots.js";
+import { INLINE_SCREENSHOT_URL_LIKE_PATTERN, INLINE_SCREENSHOT_URL_PREFIX } from "../constants/screenshots.js";
 import type { DeletedFeedbacks, DeleteFeedbacksOptions } from "./gateway.js";
 
 /**
@@ -34,16 +35,31 @@ export function deletedFeedbackColumns<IdColumn extends Column>(
     : { id: columns.id };
 }
 
+export function uploadedAttachmentUrls(attachmentsTexts: ReadonlyArray<unknown>): string[] {
+  return attachmentsTexts.flatMap((text) => {
+    if (typeof text !== "string") return [];
+    try {
+      return extractAttachmentUrls(JSON.parse(text)).filter((url) => !url.startsWith(INLINE_SCREENSHOT_URL_PREFIX));
+    } catch {
+      return [];
+    }
+  });
+}
+
 /**
  * What a delete built with {@link deletedFeedbackColumns} removed.
  *
  * @param rows - Rows returned by that delete.
  */
-export function toDeletedFeedbacks(rows: ReadonlyArray<Record<string, unknown>>): DeletedFeedbacks {
+export function toDeletedFeedbacks(
+  rows: ReadonlyArray<Record<string, unknown>>,
+  attachmentUrls: string[] = [],
+): DeletedFeedbacks {
   return {
     deletedCount: rows.length,
     screenshotUrls: rows.flatMap((row) =>
       "screenshotUrl" in row ? [typeof row.screenshotUrl === "string" ? row.screenshotUrl : null] : [],
     ),
+    attachmentUrls,
   };
 }

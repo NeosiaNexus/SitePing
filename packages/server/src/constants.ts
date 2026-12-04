@@ -1,4 +1,8 @@
-import { MAX_COMMENTS_PER_FEEDBACK, SITEPING_PROTOCOL_VERSION } from "@siteping/core";
+import {
+  MAX_ATTACHED_COMMENTS_PER_FEEDBACK,
+  MAX_COMMENTS_PER_FEEDBACK,
+  SITEPING_PROTOCOL_VERSION,
+} from "@siteping/core";
 
 /**
  * Names `SITEPING_PROTOCOL_VERSION` on every response of the handler: errors
@@ -51,7 +55,9 @@ export const ERROR_MESSAGES = {
   clientIdUsedByAnotherProject: "clientId already used by another project",
   clientIdUsedByAnotherFeedback: "clientId already used on another feedback",
   commentsUnsupported: "Comments are not supported by this store",
+  commentAttachmentsUnsupported: "Comment attachments are not accepted by this server",
   tooManyComments: `Too many client comments on this feedback (max ${MAX_COMMENTS_PER_FEEDBACK})`,
+  tooManyAttachedComments: `Too many client comments with attachments on this feedback (max ${MAX_ATTACHED_COMMENTS_PER_FEEDBACK})`,
   tooManyAnnotations: `Too many annotations (max ${MAX_ANNOTATIONS_PER_FEEDBACK})`,
   valueTooLong: "A value is too long for this server's database",
   deletionAborted: "Deletion aborted: a linked resource could not be cleaned up",

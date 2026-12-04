@@ -45,7 +45,8 @@ export interface CommentPermissions {
     canDelete: boolean;
 }
 
-export type CommentResponse = Prettify<Serialized<Omit<CommentRecord, "clientId">> & {
+export type CommentResponse = Prettify<Serialized<Omit<CommentRecord, "attachments" | "clientId">> & {
+    attachments?: CommentAttachment[] | undefined;
     permissions?: CommentPermissions | undefined;
 }>;
 
@@ -200,6 +201,7 @@ export type SitepingSkipReason = "mobile" | "production" | "ssr";
 export interface SitepingStore {
     addComment?(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent?(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
+    readonly commentAttachments?: boolean | undefined;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent?(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -236,8 +238,21 @@ export interface Translations {
     "bulk.resolve": string;
     "bulk.selectAll": string;
     "bulk.selected": string;
+    "comments.attach": string;
+    "comments.attached": string;
     "comments.error": string;
+    "comments.imageAdded": string;
+    "comments.imageAlt": string;
+    "comments.imageError.decode": string;
+    "comments.imageError.size": string;
+    "comments.imageError.type": string;
+    "comments.imageLimit": string;
+    "comments.imagePreparing": string;
+    "comments.imageRemoved": string;
+    "comments.imagesFull": string;
+    "comments.needsText": string;
     "comments.placeholder": string;
+    "comments.removeImage": string;
     "detail.annotation": string;
     "detail.aria": string;
     "detail.author": string;
@@ -454,9 +469,18 @@ const CONSOLE_DIAGNOSTIC_LEVELS: readonly [
 
 type ClosedFeedbackStatus = (typeof CLOSED_FEEDBACK_STATUSES)[number];
 
+interface CommentAttachment {
+    url: string;
+}
+
+interface CommentAttachmentInput {
+    dataUrl: string;
+}
+
 type CommentAuthorRole = (typeof COMMENT_AUTHOR_ROLES)[number];
 
 interface CommentCreateInput {
+    attachments?: CommentAttachmentInput[] | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -470,6 +494,7 @@ interface CommentCreateOutcome {
 }
 
 interface CommentRecord {
+    attachments?: CommentAttachment[] | null | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;

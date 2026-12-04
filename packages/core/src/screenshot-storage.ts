@@ -1,3 +1,5 @@
+import { type CommentAttachment, type CommentAttachmentInput, StorePersistenceError } from "./types.js";
+
 /**
  * Pluggable storage for feedback screenshots.
  *
@@ -96,4 +98,43 @@ export const SCREENSHOT_DELETE_CONCURRENCY = 32;
  */
 export function screenshotMimeType(dataUrl: string): string {
   return /^data:(image\/(?:jpeg|png|webp))[;,]/i.exec(dataUrl)?.[1]?.toLowerCase() ?? "image/jpeg";
+}
+
+export function extractAttachmentUrls(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) =>
+    typeof item === "object" && item !== null && "url" in item && typeof item.url === "string" && item.url.length > 0
+      ? [item.url]
+      : [],
+  );
+}
+
+export async function uploadCommentAttachments(
+  images: ReadonlyArray<CommentAttachmentInput>,
+  opts: {
+    feedbackId: string;
+    storage: ScreenshotStorage | undefined;
+    onInline: () => void;
+    onCleanup: (urls: string[]) => Promise<void>;
+    errorMessage: string;
+  },
+): Promise<CommentAttachment[] | null> {
+  if (images.length === 0) return null;
+  if (!opts.storage) {
+    opts.onInline();
+    return images.map(({ dataUrl }) => ({ url: dataUrl }));
+  }
+  const { storage, feedbackId } = opts;
+  const results = await Promise.allSettled(
+    images.map(
+      async ({ dataUrl }) => (await storage.upload(dataUrl, { feedbackId, mimeType: screenshotMimeType(dataUrl) })).url,
+    ),
+  );
+  const uploaded = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  const failure = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failure) {
+    await opts.onCleanup(uploaded);
+    throw new StorePersistenceError(opts.errorMessage, { cause: failure.reason });
+  }
+  return uploaded.map((url) => ({ url }));
 }

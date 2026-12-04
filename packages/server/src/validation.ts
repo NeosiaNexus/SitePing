@@ -11,6 +11,8 @@ import {
   ANCHOR_ELEMENT_ID_MAX,
   ANCHOR_ELEMENT_TAG_MAX,
   CLIENT_ID_MAX_LENGTH,
+  COMMENT_ATTACHMENT_MAX_LENGTH,
+  COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH,
   COMMENT_AUTHOR_ROLES,
   COMMENT_BODY_MAX_LENGTH,
   CONSOLE_DIAGNOSTIC_LEVELS,
@@ -18,6 +20,7 @@ import {
   FEEDBACK_STATUSES,
   FEEDBACK_TYPES,
   IDENTITY_FIELD_MAX_LENGTH,
+  MAX_COMMENT_ATTACHMENTS,
   PROJECT_NAME_MAX_LENGTH,
 } from "@siteping/core";
 import * as zod from "zod";
@@ -175,6 +178,22 @@ export const feedbackCreateSchema = z.object({
 // the store is queried.
 const recordIdSchema = z.string().min(1).max(200);
 
+const commentAttachmentsSchema = boundedArray(
+  z.object({
+    dataUrl: z
+      .string()
+      .max(COMMENT_ATTACHMENT_MAX_LENGTH)
+      .regex(
+        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
+        "dataUrl must be a base64 data:image/(jpeg|png|webp) URL",
+      ),
+  }),
+  MAX_COMMENT_ATTACHMENTS,
+).refine(
+  (items) => items.reduce((sum, { dataUrl }) => sum + dataUrl.length, 0) <= COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH,
+  `attachments may total at most ${COMMENT_ATTACHMENTS_TOTAL_MAX_LENGTH} characters`,
+);
+
 // `feedbackId` names the thread — its presence is what routes a POST here
 // rather than to `feedbackCreateSchema`.
 export const commentCreateSchema = z.object({
@@ -190,6 +209,7 @@ export const commentCreateSchema = z.object({
   // policy vouches for the caller.
   authorRole: z.enum(COMMENT_AUTHOR_ROLES).default("client"),
   clientId: clientIdSchema,
+  attachments: commentAttachmentsSchema.optional(),
 });
 
 export const commentDeleteSchema = z.object({

@@ -76,6 +76,8 @@ export const ko: Translations = {
   "comments.send": "보내기",
   "comments.delete": "답글 삭제",
   "comments.failed": "문제가 발생했습니다. 다시 시도하세요.",
+  "comments.imageAlt": "첨부 이미지 {number}/{count}",
+  "comments.zoomImage": "이미지 확대",
 
   // Footer hint bar
   "hints.navigate": "이동",

@@ -5117,6 +5117,39 @@ describe("Panel", () => {
       expect(shadow.querySelectorAll(".sp-comment")).toHaveLength(1);
     });
 
+    it("forwards attached images to addComment and treats pending images as an active draft", async () => {
+      rebuild(async () => identity);
+      const fb = makeFeedback({ id: "fb-img" });
+      apiClient.getFeedbacks.mockResolvedValue({
+        feedbacks: [fb],
+        total: 1,
+        capabilities: { comments: true, commentAttachments: true },
+      });
+      apiClient.addComment.mockResolvedValue(reply);
+      await panel.open();
+      shadow.querySelector<HTMLElement>('[data-feedback-id="fb-img"]')!.click();
+      expect(shadow.querySelector(".sp-thread-attach")).not.toBeNull();
+      const draft = (
+        panel as unknown as { threadDrafts: Map<string, { images?: string[]; encoding?: number }> }
+      ).threadDrafts.get("fb-img")!;
+      expect((panel as unknown as { hasDraft(): boolean }).hasDraft()).toBe(false);
+      draft.encoding = 1;
+      expect((panel as unknown as { hasDraft(): boolean }).hasDraft()).toBe(true);
+      draft.encoding = 0;
+      draft.images = ["data:image/png;base64,AAAA"];
+      expect((panel as unknown as { hasDraft(): boolean }).hasDraft()).toBe(true);
+      const field = shadow.querySelector<HTMLTextAreaElement>(".sp-thread-input")!;
+      field.value = "With image";
+      field.dispatchEvent(new Event("input"));
+      shadow.querySelector<HTMLButtonElement>(".sp-thread-foot .sp-btn-primary")!.click();
+      await vi.waitFor(() =>
+        expect(apiClient.addComment).toHaveBeenCalledWith(
+          "fb-img",
+          expect.objectContaining({ body: "With image", attachments: [{ dataUrl: "data:image/png;base64,AAAA" }] }),
+        ),
+      );
+    });
+
     it("keeps a reply on the record a list reload brought in", async () => {
       rebuild(async () => identity);
       apiClient.addComment.mockResolvedValue(reply);

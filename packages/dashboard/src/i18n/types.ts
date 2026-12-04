@@ -77,6 +77,8 @@ export interface Translations {
   "comments.send": string;
   "comments.delete": string;
   "comments.failed": string;
+  "comments.imageAlt": string;
+  "comments.zoomImage": string;
 
   // Footer hint bar
   "hints.navigate": string;

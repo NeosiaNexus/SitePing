@@ -15,7 +15,13 @@
  * them after its validation, which drops the keys it does not know.
  */
 
-import type { AnnotationRecord, CommentRecord, FeedbackRecord } from "@siteping/core";
+import {
+  type AnnotationRecord,
+  type CommentAttachment,
+  type CommentRecord,
+  extractAttachmentUrls,
+  type FeedbackRecord,
+} from "@siteping/core";
 
 /** A decision for every field of `T`: `true` sends it, `false` never does. */
 type FieldList<T> = { readonly [K in keyof T]-?: boolean };
@@ -86,13 +92,16 @@ const COMMENT_FIELDS = {
   // The dedup secret of a reply, kept like a feedback's.
   clientId: false,
   createdAt: true,
+  attachments: true,
 } as const satisfies FieldList<CommentRecord>;
 
 /** What leaves the server of an annotation. */
 export type AnnotationFields = SentFields<AnnotationRecord, typeof ANNOTATION_FIELDS>;
 
 /** What leaves the server of a comment. */
-export type CommentFields = SentFields<CommentRecord, typeof COMMENT_FIELDS>;
+export type CommentFields = Omit<SentFields<CommentRecord, typeof COMMENT_FIELDS>, "attachments"> & {
+  attachments?: CommentAttachment[] | undefined;
+};
 
 /** What leaves the server of a feedback: its thread only when the store keeps one. */
 export type FeedbackFields = SentFields<FeedbackOwnFields, typeof FEEDBACK_FIELDS> & {
@@ -110,7 +119,9 @@ function pick<T, List extends FieldList<T>>(record: T, list: List): SentFields<T
 
 /** A comment's documented fields. Never mutates the input. */
 export function commentFields(comment: CommentRecord): CommentFields {
-  return pick(comment, COMMENT_FIELDS);
+  const { attachments, ...fields } = pick(comment, COMMENT_FIELDS);
+  const urls = extractAttachmentUrls(attachments);
+  return urls.length > 0 ? { ...fields, attachments: urls.map((url) => ({ url })) } : fields;
 }
 
 /**

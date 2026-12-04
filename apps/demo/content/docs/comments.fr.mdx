@@ -35,6 +35,10 @@ Le tiroir montre le fil du feedback ouvert, et laisse votre équipe répondre et
 - **Rien n'est optimiste** : une réponse s'affiche une fois enregistrée, et un échec garde le brouillon — tout comme une réponse que la source laisse 30 secondes sans suite, qu'une réponse tardive affiche malgré tout. Échap dans un brouillon quitte le champ au lieu de fermer le tiroir. Supprimer une réponse demande confirmation, et une réponse déjà supprimée par quelqu'un d'autre disparaît simplement ; comme tout `DELETE`, il faut l'`apiKey` ou l'accord de votre politique d'accès.
 - **Sans interface** : `useSitepingInbox` renvoie `canComment`, `canDeleteComment`, `addComment(id, body, clientId?)` et `deleteComment(id, commentId)` — voir [le hook](/fr/docs/dashboard/headless#fils-de-discussion). Une [source personnalisée](/fr/docs/dashboard/sources#fils-de-discussion) s'y branche avec `addComment` et `removeComment`.
 
+## Images dans les réponses
+
+Les relecteurs peuvent joindre jusqu'à 4 images JPEG, PNG ou WebP par réponse (réencodées sur canvas à ≤1600 px / ~450 Ko chacune, 2 Mo en tout, 10 réponses `client` avec images max par fil). Elles utilisent le `ScreenshotStorage` configuré (ou des data URLs en ligne sans stockage) et sont supprimées avec leur réponse, feedback ou projet. Passez `commentAttachments: false` au handler serveur pour les désactiver (`501`).
+
 ## Ce que contient un commentaire
 
 | Champ | Type | Notes |
@@ -46,6 +50,7 @@ Le tiroir montre le fil du feedback ouvert, et laisse votre équipe répondre et
 | `authorEmail` | `string` | Une adresse valide, ou `""` quand l'auteur n'en a pas (un utilisateur du dashboard). Masqué comme celui du feedback — voir [les e-mails](#e-mails-des-relecteurs) |
 | `authorRole` | `"client" \| "team"` | `client` pour le relecteur sur le site, `team` pour le côté projet — voir [le rôle équipe](#le-rôle-équipe) |
 | `createdAt` | chaîne ISO | Quand le store l'a enregistré |
+| `attachments` | `{ url }[]`, optionnel | Les [images](#images-dans-les-réponses) de la réponse, dans l'ordre, en URL pour `<img src>` : celle du stockage, ou une URL `data:` sans stockage. Absent quand il n'y en a aucune |
 
 Chaque feedback d'une réponse porte `comments`, du plus ancien au plus récent : `[]` quand le fil est vide, ou quand le store ne garde aucun commentaire.
 
@@ -104,7 +109,7 @@ La liste `GET` ne change pas, à trois ajouts près : les `comments` de chaque f
     }
   ],
   "total": 1,
-  "capabilities": { "comments": true, "deleteComments": true },
+  "capabilities": { "comments": true, "deleteComments": true, "commentAttachments": true },
   "permissions": { "canDeleteAll": false }
 }
 ```

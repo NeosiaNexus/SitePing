@@ -17,6 +17,7 @@ Types:
 
 ```ts
 export interface CommentCreateInput {
+    attachments?: CommentAttachmentInput[] | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -35,6 +36,7 @@ export interface CommentPayload extends CommentCreateInput {
 }
 
 export interface CommentRecord {
+    attachments?: CommentAttachment[] | null | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -45,7 +47,8 @@ export interface CommentRecord {
     id: string;
 }
 
-export type CommentResponse = Prettify<Serialized<Omit<CommentRecord, "clientId">> & {
+export type CommentResponse = Prettify<Serialized<Omit<CommentRecord, "attachments" | "clientId">> & {
+    attachments?: CommentAttachment[] | undefined;
     permissions?: CommentPermissions | undefined;
 }>;
 
@@ -149,7 +152,9 @@ export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 
 export type FeedbackType = (typeof FEEDBACK_TYPES)[number];
 
-export type GenericWebhookCommentPayload = Prettify<Serialized<Omit<SitepingCreatedComment, "clientId">>>;
+export type GenericWebhookCommentPayload = Prettify<Serialized<Omit<SitepingCreatedComment, "attachments" | "clientId">> & {
+    attachments?: CommentAttachment[] | undefined;
+}>;
 
 export type GenericWebhookDeletionPayload = SitepingDeletionTarget;
 
@@ -176,7 +181,7 @@ export interface GetQueryInput {
     urlPattern?: string | undefined;
 }
 
-export const SITEPING_PROTOCOL_VERSION = 1;
+export const SITEPING_PROTOCOL_VERSION = 2;
 
 export interface ScreenshotRegion {
     hPct: number;
@@ -219,6 +224,7 @@ export interface SitepingAuthorizationContext<Principal> extends SitepingRequest
 }
 
 export interface SitepingCapabilities {
+    commentAttachments?: boolean | undefined;
     comments: boolean;
     deleteComments?: boolean | undefined;
 }
@@ -250,6 +256,7 @@ export interface SitepingHandlerBaseOptions<Principal> {
     allowedOrigins?: ReadonlyArray<string> | undefined;
     beforeComment?(input: CommentPayload, context: SitepingRequestContext<Principal>): CommentPayload | Promise<CommentPayload>;
     beforeCreate?(input: FeedbackCreateInput, context: SitepingRequestContext<Principal>): FeedbackCreateInput | Promise<FeedbackCreateInput>;
+    commentAttachments?: boolean | undefined;
     describeError?(error: unknown): string | undefined;
     hooks?: SitepingLifecycleHooks<Principal>;
     logger?: SitepingLogger | undefined;
@@ -292,6 +299,7 @@ export interface SitepingRequestContext<Principal> {
 export interface SitepingStore {
     addComment?(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent?(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
+    readonly commentAttachments?: boolean | undefined;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent?(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -425,6 +433,14 @@ const CONSOLE_DIAGNOSTIC_LEVELS: readonly [
 ];
 
 type ClosedFeedbackStatus = (typeof CLOSED_FEEDBACK_STATUSES)[number];
+
+interface CommentAttachment {
+    url: string;
+}
+
+interface CommentAttachmentInput {
+    dataUrl: string;
+}
 
 type CommentAuthorRole = (typeof COMMENT_AUTHOR_ROLES)[number];
 

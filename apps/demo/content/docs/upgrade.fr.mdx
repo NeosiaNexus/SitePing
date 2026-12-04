@@ -198,6 +198,10 @@ Un schéma MySQL synchronisé par une CLI antérieure garde des colonnes `VARCHA
 - **Sur PostgreSQL, une URL de page trop longue pour l'index `(projectName, url)` répond `422`** au lieu de `500`, comme toute valeur trop longue pour le store : une entrée d'index tient 2704 octets, ce qu'une longue URL en caractères non ASCII peut dépasser. Le widget ne réessaie plus un tel envoi et ne le met plus en file ; `onError` reçoit une erreur `VALIDATION`.
 - **Sur MySQL, « Tout supprimer » ne retire que le projet qui porte exactement le nom demandé.** La collation des tables ignore la casse, les accents et les espaces finaux : la suppression emportait donc aussi les feedbacks de `ACME ` ou `Acmé` avec ceux de `acme`. Ces feedbacks restent désormais, et apparaissent toujours dans les listes de `acme`, qui comparent les noms de la même façon. Voir [Schéma de base de données](/fr/docs/adapters/prisma#schéma-de-base-de-données).
 
+## @siteping/adapter-drizzle
+
+`siteping_comments` gagne une colonne nullable `attachments` (`jsonb` sur PostgreSQL, `text` JSON sur libSQL). Générez et appliquez la migration **avant** de déployer.
+
 ## Les stores personnalisés
 
 ### `verifyProjectOwnership` est obligatoire

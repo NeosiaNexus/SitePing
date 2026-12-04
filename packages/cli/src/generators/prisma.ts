@@ -510,7 +510,7 @@ const JSON_COLUMNS = Object.entries(SITEPING_MODELS).flatMap(([model, def]) =>
 const UNSUPPORTED_PROVIDERS: ReadonlyMap<string, string> = new Map([
   [
     "sqlserver",
-    `SQL Server is not supported: Prisma's SQL Server connector has no Json type, which ${JSON_COLUMNS.join(" and ")} use.`,
+    `SQL Server is not supported: Prisma's SQL Server connector has no Json type, which ${[JSON_COLUMNS.slice(0, -1).join(", "), JSON_COLUMNS.at(-1)].filter(Boolean).join(" and ")} use.`,
   ],
   [
     "mongodb",

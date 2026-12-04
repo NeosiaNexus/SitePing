@@ -1,7 +1,15 @@
-import { COMMENT_BODY_MAX_LENGTH, type CommentRecord, type FeedbackRecord, newClientId } from "@siteping/core";
+import {
+  COMMENT_BODY_MAX_LENGTH,
+  type CommentRecord,
+  extractAttachmentUrls,
+  type FeedbackRecord,
+  isSafeImageUrl,
+  newClientId,
+} from "@siteping/core";
 import type { ReactElement, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useId, useRef, useState } from "react";
 import { formatAbsolute, formatRelativeTime, toDateTimeAttr } from "../format.js";
+import { tWithParams } from "../i18n/index.js";
 import { useInboxUi } from "./context.js";
 import { TrashIcon } from "./icons.js";
 
@@ -21,6 +29,50 @@ interface ThreadProps {
   canDelete: (comment: CommentRecord) => boolean;
   onAdd: (body: string, clientId: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
+}
+
+function CommentImages({ comment }: { comment: CommentRecord }): ReactElement | null {
+  const { t } = useInboxUi();
+  const [zoomed, setZoomed] = useState<string | null>(null);
+  const urls = extractAttachmentUrls(comment.attachments).filter(isSafeImageUrl);
+  if (urls.length === 0) return null;
+  const counts = new Map<string, number>();
+  const items = urls.map((url) => {
+    const n = (counts.get(url) ?? 0) + 1;
+    counts.set(url, n);
+    return { key: `${url}#${n}`, url };
+  });
+  return (
+    <ul className="spd-comment-images">
+      {items.map((item, index) => (
+        <li key={item.key} className={zoomed === item.key ? "spd-comment-image-zoomed" : undefined}>
+          <button
+            type="button"
+            className="spd-comment-image"
+            aria-pressed={zoomed === item.key}
+            aria-label={t("comments.zoomImage")}
+            onClick={(e) => {
+              e.currentTarget.focus();
+              setZoomed(zoomed === item.key ? null : item.key);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && zoomed === item.key) {
+                e.stopPropagation();
+                setZoomed(null);
+              }
+            }}
+          >
+            <img
+              src={item.url}
+              alt={tWithParams(t, "comments.imageAlt", { number: index + 1, count: items.length })}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+            />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /**
@@ -160,6 +212,7 @@ export function Thread({ record, canComment, canDelete, onAdd, onDelete }: Threa
               </div>
             ) : null}
             <p className="spd-message">{comment.body}</p>
+            <CommentImages comment={comment} />
           </li>
         ))}
       </ol>

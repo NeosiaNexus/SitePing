@@ -133,6 +133,7 @@ export class Panel {
   private pendingMutations = new Set<string>();
   /** Whether the backend takes replies — advertised by the last list response. */
   private canComment = false;
+  private canAttach = false;
   /** Each feedback's composer state, by id — see `ThreadDraft`. */
   private readonly threadDrafts = new Map<string, ThreadDraft>();
   /**
@@ -374,8 +375,9 @@ export class Panel {
             t: this.t,
             locale,
             canPost: this.canComment && fb.permissions?.canComment !== false,
+            canAttach: this.canAttach,
             draft: this.draftOf(fb.id),
-            post: (body, clientId) => this.postComment(fb, body, clientId),
+            post: (body, clientId, images) => this.postComment(fb, body, clientId, images),
           }),
       },
       this.t,
@@ -631,7 +633,12 @@ export class Panel {
   }
 
   private hasDraft(): boolean {
-    return Array.from(this.root.querySelectorAll("textarea")).some((field) => field.value.trim() !== "");
+    return (
+      Array.from(this.root.querySelectorAll("textarea")).some((field) => field.value.trim() !== "") ||
+      Array.from(this.threadDrafts.values()).some(
+        (draft) => draft.view?.input.isConnected && Boolean(draft.images?.length || draft.encoding),
+      )
+    );
   }
 
   async open(): Promise<void> {
@@ -857,6 +864,7 @@ export class Panel {
       this.totalFeedbacks = total;
       // Absent from a server that predates threads — which then has none.
       this.canComment = first.capabilities?.comments === true;
+      this.canAttach = this.canComment && first.capabilities?.commentAttachments === true;
       setHidden(this.deleteAllBtn, this.readOnly || first.permissions?.canDeleteAll === false);
       this.stats.update(feedbacks, total);
       this.bulk.reset();
@@ -1712,6 +1720,7 @@ export class Panel {
     feedback: FeedbackResponse,
     body: string,
     clientId: string,
+    images: readonly string[],
   ): Promise<CommentResponse | null> {
     const identity = await this.resolveIdentity();
     if (!identity) return null;
@@ -1722,6 +1731,7 @@ export class Panel {
         authorName: identity.name,
         authorEmail: identity.email,
         authorRole: "client",
+        ...(images.length > 0 && { attachments: images.map((dataUrl) => ({ dataUrl })) }),
       });
       // The list may have been reloaded meanwhile: the reply goes on the record
       // it holds now, as well as on the one the thread was drawn from.

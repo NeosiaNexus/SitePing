@@ -16,6 +16,7 @@ interface CreateCommentDependencies<Principal> {
   pipeline: Pipeline<Principal>;
   notify: Notify<Principal>;
   beforeComment: SitepingHandlerBaseOptions<Principal>["beforeComment"];
+  acceptsAttachments: boolean;
   onCommentCreated: SitepingLifecycleHooks<Principal>["onCommentCreated"];
 }
 
@@ -25,20 +26,30 @@ export function createCommentOperation<Principal>({
   pipeline,
   notify,
   beforeComment,
+  acceptsAttachments,
   onCommentCreated,
 }: CreateCommentDependencies<Principal>) {
   return async (scope: Scope<Principal>, body: unknown): Promise<Response> => {
     const payload = pipeline.validate(scope, commentCreateSchema, body);
     if (!payload.ok) return payload.response;
 
+    let attached = false;
     try {
-      const { projectName, feedbackId, authorRole, ...comment } = beforeComment
-        ? await beforeComment(payload.value, scope.context)
-        : payload.value;
+      const {
+        projectName,
+        feedbackId,
+        authorRole,
+        attachments = [],
+        ...comment
+      } = beforeComment ? await beforeComment(payload.value, scope.context) : payload.value;
+      attached = attachments.length > 0;
       const refusal = await pipeline.authorize(scope, { action: "createComment", projectName, feedbackId });
       if (refusal) return refusal;
       // 501, not 404: the thread may well exist — this store keeps no comments.
       if (!store.addComment) return pipeline.error(scope, 501, ERROR_MESSAGES.commentsUnsupported);
+      if (attached && !acceptsAttachments) {
+        return pipeline.error(scope, 501, ERROR_MESSAGES.commentAttachmentsUnsupported);
+      }
 
       // Cross-project guard — see the PATCH operation.
       if (store.verifyProjectOwnership && !(await store.verifyProjectOwnership(feedbackId, projectName))) {
@@ -50,7 +61,7 @@ export function createCommentOperation<Principal>({
       // policy vouches for the caller.
       const role: CommentAuthorRole =
         authorRole === "team" && (await pipeline.canCommentAsTeam(scope, projectName)) ? "team" : "client";
-      const input = { ...comment, authorRole: role };
+      const input = { ...comment, authorRole: role, ...(attached && { attachments }) };
       // Only a store that reports its inserts can tell a new reply from a
       // retried one: without `addCommentIfAbsent`, no reply counts as created
       // (the handler refuses to start with comment notifications then).
@@ -75,7 +86,14 @@ export function createCommentOperation<Principal>({
       return pipeline.json(scope, await pipeline.presentCreatedComment(scope, stored, projectName), { status: 201 });
     } catch (error) {
       if (isStoreNotFound(error)) return pipeline.error(scope, 404, ERROR_MESSAGES.feedbackNotFound);
-      if (isStoreLimit(error)) return pipeline.error(scope, 409, ERROR_MESSAGES.tooManyComments);
+      if (isStoreLimit(error)) {
+        const imagesOnly = attached && (error as { limit?: unknown }).limit === "attachedComments";
+        return pipeline.error(
+          scope,
+          409,
+          imagesOnly ? ERROR_MESSAGES.tooManyAttachedComments : ERROR_MESSAGES.tooManyComments,
+        );
+      }
       if (isStoreValueTooLong(error)) return pipeline.refuseTooLong(scope, error);
       return pipeline.fail(scope, "[siteping] Failed to add comment", error);
     }

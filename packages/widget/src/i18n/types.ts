@@ -171,6 +171,19 @@ export interface Translations {
   "comments.full": string;
   /** Badge on a reply from the project team. */
   "comments.team": string;
+  "comments.attach": string;
+  "comments.attached": string;
+  "comments.imageAlt": string;
+  "comments.removeImage": string;
+  "comments.imageAdded": string;
+  "comments.imageRemoved": string;
+  "comments.imagePreparing": string;
+  "comments.imageLimit": string;
+  "comments.imageError.type": string;
+  "comments.imageError.size": string;
+  "comments.imageError.decode": string;
+  "comments.needsText": string;
+  "comments.imagesFull": string;
 
   // Keyboard shortcuts overlay
   "shortcuts.title": string;

@@ -94,7 +94,14 @@ export class StoreClient implements WidgetClient {
       urlPattern: options?.urlPattern,
     });
 
-    return { feedbacks: feedbacks.map(toResponse), total, capabilities: { comments: !!this.store.addComment } };
+    return {
+      feedbacks: feedbacks.map(toResponse),
+      total,
+      capabilities: {
+        comments: !!this.store.addComment,
+        commentAttachments: !!this.store.addComment && this.store.commentAttachments === true,
+      },
+    };
   }
 
   async resolveFeedback(id: string, resolved: boolean): Promise<FeedbackResponse> {
@@ -160,8 +167,9 @@ function toResponse(record: FeedbackRecord): FeedbackResponse {
   };
 }
 
-function toCommentResponse({ clientId: _clientId, createdAt, ...comment }: CommentRecord): CommentResponse {
-  return { ...comment, createdAt: createdAt.toISOString() };
+function toCommentResponse({ clientId: _, createdAt, attachments, ...comment }: CommentRecord): CommentResponse {
+  const images = (attachments ?? []).map(({ url }) => ({ url }));
+  return { ...comment, createdAt: createdAt.toISOString(), ...(images.length > 0 && { attachments: images }) };
 }
 
 function toAnnotationResponse(ann: AnnotationRecord): AnnotationResponse {

@@ -105,6 +105,7 @@ model SitepingComment {
   authorRole  String           @default("client")
   clientId    String           @unique
   createdAt   DateTime         @default(now())
+  attachments Json?
 
   @@index([feedbackId, createdAt])
 }
@@ -273,6 +274,7 @@ model SitepingComment {
   authorRole  String           @default("client")
   clientId    String           @unique
   createdAt   DateTime         @default(now())
+  attachments Json?
 
   @@index([feedbackId, createdAt])
 }

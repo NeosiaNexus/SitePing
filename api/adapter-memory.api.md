@@ -25,6 +25,7 @@ export class MemoryStore implements SitepingStore {
     addComment(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
     clear(): void;
+    readonly commentAttachments = true;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -42,6 +43,7 @@ export class MemoryStore implements SitepingStore {
 export interface SitepingStore {
     addComment?(feedbackId: string, data: CommentCreateInput): Promise<CommentRecord>;
     addCommentIfAbsent?(feedbackId: string, data: CommentCreateInput): Promise<CommentCreateOutcome>;
+    readonly commentAttachments?: boolean | undefined;
     createFeedback(data: FeedbackCreateInput): Promise<FeedbackRecord>;
     createFeedbackIfAbsent?(data: FeedbackCreateInput): Promise<FeedbackCreateOutcome>;
     deleteAllFeedbacks(projectName: string): Promise<void>;
@@ -59,8 +61,11 @@ export class StoreDuplicateError extends Error {
 }
 
 export class StoreLimitError extends Error {
-    constructor(message?: string, options?: ErrorOptions);
+    constructor(message?: string, options?: ErrorOptions & {
+        limit?: StoreLimit | undefined;
+    });
     readonly code: "STORE_LIMIT";
+    readonly limit: StoreLimit;
 }
 
 export class StoreNotFoundError extends Error {
@@ -162,9 +167,18 @@ type CodedError<C extends string = string> = {
     code: C;
 };
 
+interface CommentAttachment {
+    url: string;
+}
+
+interface CommentAttachmentInput {
+    dataUrl: string;
+}
+
 type CommentAuthorRole = (typeof COMMENT_AUTHOR_ROLES)[number];
 
 interface CommentCreateInput {
+    attachments?: CommentAttachmentInput[] | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -178,6 +192,7 @@ interface CommentCreateOutcome {
 }
 
 interface CommentRecord {
+    attachments?: CommentAttachment[] | null | undefined;
     authorEmail: string;
     authorName: string;
     authorRole: CommentAuthorRole;
@@ -311,4 +326,6 @@ interface ScreenshotRegion {
     xPct: number;
     yPct: number;
 }
+
+type StoreLimit = "attachedComments" | "comments";
 ```

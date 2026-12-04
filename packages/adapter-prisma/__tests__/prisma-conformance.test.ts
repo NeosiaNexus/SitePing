@@ -34,6 +34,7 @@ import { testSitepingStore } from "@siteping/core/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import { syncPrismaModels } from "../../cli/src/generators/prisma.js";
 import { type PrismaModelDelegate, PrismaStore, type SitepingPrismaClient } from "../src/index.js";
+import { validPayloadNoAnnotations } from "./fixtures.js";
 
 /** The generated client, as far as this test drives it. */
 type TestClient = SitepingPrismaClient & {
@@ -143,6 +144,54 @@ describe(`PrismaStore on ${provider}, Prisma ${prismaMajor}`, () => {
     },
     { caseInsensitiveSearch: searchIgnoresCase },
   );
+
+  it("detects comment attachments and discards uploads on deleteComment/deleteFeedback/deleteAllFeedbacks", async () => {
+    await prisma.sitepingComment.deleteMany({ where: {} });
+    await prisma.sitepingFeedback.deleteMany({ where: {} });
+    const discarded: string[] = [];
+    let n = 0;
+    const store = new PrismaStore(prisma, {
+      caseInsensitiveSearch,
+      screenshotStorage: {
+        upload: async () => ({ url: `https://cdn.example.com/${++n}` }),
+        delete: async (url) => void discarded.push(url),
+      },
+    });
+    const img = { dataUrl: "data:image/png;base64,iVBORw0KGgo=" };
+    const mkFb = (clientId: string) =>
+      store.createFeedback({
+        ...validPayloadNoAnnotations,
+        annotations: [],
+        projectName: "pictures",
+        status: "open",
+        clientId,
+      });
+    const mkReply = (fbId: string, clientId: string, attachments: { dataUrl: string }[]) =>
+      store.addComment?.(fbId, {
+        body: "b",
+        authorName: "a",
+        authorEmail: "a@example.com",
+        authorRole: "client",
+        clientId,
+        attachments,
+      });
+
+    expect(store.commentAttachments).toBe(true);
+    const [first, second] = [await mkFb("pictures-1"), await mkFb("pictures-2")];
+    const doomed = await mkReply(first.id, "pictured-1", [img, img]);
+    await mkReply(first.id, "pictured-2", [img]);
+    await mkReply(first.id, "plain", []);
+    await mkReply(second.id, "pictured-3", [img]);
+    expect((await store.findByClientId("pictures-1"))?.comments?.map((c) => c.attachments)).toEqual([
+      [{ url: "https://cdn.example.com/1" }, { url: "https://cdn.example.com/2" }],
+      [{ url: "https://cdn.example.com/3" }],
+      null,
+    ]);
+    await store.deleteComment?.(first.id, doomed?.id ?? "");
+    await store.deleteFeedback(first.id);
+    await store.deleteAllFeedbacks("pictures");
+    expect(discarded).toEqual([1, 2, 3, 4].map((i) => `https://cdn.example.com/${i}`));
+  });
 
   it("reads annotations in submission order, even once a row has moved on disk", async () => {
     await prisma.sitepingAnnotation.deleteMany({ where: {} });

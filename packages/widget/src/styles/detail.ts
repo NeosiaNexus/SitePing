@@ -390,7 +390,7 @@ export const DETAIL_CSS = /* css */ `
   }
 
   /* A reply in flight: Send spins, and keeps the keyboard focus. */
-  .sp-thread-foot [aria-busy="true"]::before {
+  .sp-thread-foot .sp-btn-primary[aria-busy="true"]::before {
     content: "";
     display: inline-block;
     width: 10px;
@@ -414,6 +414,44 @@ export const DETAIL_CSS = /* css */ `
   .sp-thread-error:empty {
     display: none;
   }
+
+  .sp-visually-hidden {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+
+  .sp-thread-attach {
+    display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
+    border: none; border-radius: var(--sp-radius-full); background: transparent;
+    color: var(--sp-text-secondary); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .sp-thread-attach svg { width: 15px; height: 15px; flex: none; }
+  .sp-thread-attach[hidden], .sp-thread-pending[hidden] { display: none; }
+  .sp-thread-attach[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+  .sp-thread-attach[aria-busy="true"] svg { animation: sp-spin 0.9s linear infinite; }
+  .sp-thread-foot .sp-thread-attach + span { margin-right: auto; }
+  @media (hover: hover) and (pointer: fine) {
+    .sp-thread-attach:not([aria-disabled="true"]):hover { background: var(--sp-row); color: var(--sp-text); }
+  }
+
+  .sp-thread-pending, .sp-comment-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; list-style: none; }
+  .sp-thread-pending-item { position: relative; }
+  .sp-thread-pending-item img, .sp-comment-image img {
+    display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 10px;
+    background: var(--sp-row); box-shadow: 0 0 0 0.5px var(--sp-separator);
+  }
+  .sp-thread-pending-remove {
+    position: absolute; top: -6px; right: -6px; display: grid; place-items: center;
+    width: 22px; height: 22px; padding: 0; border: none; border-radius: 50%;
+    background: var(--sp-text); color: var(--sp-bg); cursor: pointer;
+  }
+  .sp-thread-pending-remove svg { width: 12px; height: 12px; }
+  .sp-thread-attach:focus-visible, .sp-thread-pending-remove:focus-visible, .sp-comment-image:focus-visible {
+    outline: none; box-shadow: var(--sp-ring);
+  }
+  .sp-comment-image { display: block; padding: 0; border: none; border-radius: 10px; background: none; cursor: zoom-in; }
+  .sp-comment-image--expanded { flex-basis: 100%; }
+  .sp-comment-image--expanded .sp-comment-image { width: 100%; cursor: zoom-out; }
+  .sp-comment-image--expanded img { width: 100%; height: auto; max-height: 480px; object-fit: contain; }
 
   /* ---- Screenshot Section ---- */
 
