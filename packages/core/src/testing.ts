@@ -1182,7 +1182,7 @@ export function testSitepingStore(
         commentInput({ authorRole, attachments: Array.from({ length: count }, () => ({ dataUrl: TINY_PNG })) });
 
       it("persists reply images in order, handles replay, caps client replies, and deletes cleanly (when commentAttachments)", async () => {
-        if (!store.addComment || !store.commentAttachments) return;
+        if (!store.addComment || !store.commentAttachments || !store.deleteComment) return;
 
         const fb = await store.createFeedback(createInput({ clientId: "pictured" }));
         const input = pictured("client", MAX_COMMENT_ATTACHMENTS);
@@ -1211,18 +1211,16 @@ export function testSitepingStore(
           expect(thread).toHaveLength(MAX_ATTACHED_COMMENTS_PER_FEEDBACK + 3);
         }
 
-        if (store.deleteComment) {
-          const bulk = await store.createFeedback(
-            createInput({ projectName: "pictured-wiped", clientId: "pictured-bulk" }),
-          );
-          await store.addComment(bulk.id, pictured());
-          await store.deleteComment(fb.id, comment.id);
-          for (const thread of await threadsOf("pictured")) expect(thread).toEqual([plain]);
-          await store.deleteFeedback(fb.id);
-          await store.deleteAllFeedbacks("pictured-wiped");
-          expect(await store.findByClientId("pictured")).toBeNull();
-          expect(await store.findByClientId("pictured-bulk")).toBeNull();
-        }
+        const bulk = await store.createFeedback(
+          createInput({ projectName: "pictured-wiped", clientId: "pictured-bulk" }),
+        );
+        await store.addComment(bulk.id, pictured());
+        await store.deleteComment(fb.id, comment.id);
+        for (const thread of await threadsOf("pictured")) expect(thread).toEqual([plain]);
+        await store.deleteFeedback(fb.id);
+        await store.deleteAllFeedbacks("pictured-wiped");
+        expect(await store.findByClientId("pictured")).toBeNull();
+        expect(await store.findByClientId("pictured-bulk")).toBeNull();
       });
 
       it("keeps every comment and status change when they race on one store (when implemented)", async () => {
